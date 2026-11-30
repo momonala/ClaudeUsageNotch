@@ -26,11 +26,6 @@ public struct ServiceUsageSnapshot: Codable, Hashable {
         self.capturedAt = capturedAt
     }
 
-    /// Windows shown as extra rows beyond session and weekly: Fable and credits.
-    public var extraWindowCount: Int {
-        [weeklyFableWindow, creditWindow].compactMap { $0 }.count
-    }
-
     /// Every window this snapshot carries, session first.
     public var allWindows: [UsageWindow] {
         [sessionWindow, weeklyWindow, weeklySonnetWindow, weeklyFableWindow, creditWindow].compactMap { $0 }

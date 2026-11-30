@@ -33,10 +33,10 @@ struct ExpandedPanelView: View {
                         if let weeklySonnet = appState.snapshot?.weeklySonnetWindow {
                             UsageCard(window: weeklySonnet, title: "Weekly Sonnet", subtitle: "Pro plan")
                         }
-                        if let fable = appState.snapshot?.weeklyFableWindow {
+                        if let fable = appSettings.fableWindow(for: appState.snapshot) {
                             UsageCard(window: fable, title: "Weekly Fable")
                         }
-                        if let credit = appState.snapshot?.creditWindow {
+                        if let credit = appSettings.creditWindow(for: appState.snapshot) {
                             UsageCard(window: credit, title: "Usage credits")
                         }
                     case .analytics:
@@ -103,7 +103,9 @@ struct ExpandedPanelView: View {
 
     /// Card height only; the notch overlap and gap are the window's business.
     private var panelHeight: CGFloat {
-        ExpandedPanelGeometry.cardHeight(for: appState.expandedMode, snapshot: appState.snapshot)
+        ExpandedPanelGeometry.cardHeight(
+            for: appState.expandedMode,
+            extraCards: appSettings.expandedExtraCardCount(for: appState.snapshot))
     }
 }
 

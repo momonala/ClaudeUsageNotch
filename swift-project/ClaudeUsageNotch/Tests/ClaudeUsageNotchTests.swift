@@ -46,7 +46,6 @@ final class ClaudeUsageMappingTests: XCTestCase {
         XCTAssertEqual(fable.type, .weeklyFable)
         XCTAssertEqual(fable.percentUsed, 0.04, accuracy: 0.0001)
         XCTAssertNotNil(fable.resetAt)
-        XCTAssertEqual(snapshot.extraWindowCount, 1)
         XCTAssertNil(snapshot.creditWindow)
     }
 
@@ -418,7 +417,7 @@ final class ExpandedPanelGeometryTests: XCTestCase {
     func test_cardAlwaysFitsInsideWindowContentWithGap() {
         for mode in [ExpandedMode.usage, .analytics, .settings] {
             let card = ExpandedPanelGeometry.cardHeight(for: mode)
-            let content = ExpandedPanelGeometry.windowContentHeight(for: mode, snapshot: nil)
+            let content = ExpandedPanelGeometry.windowContentHeight(for: mode, extraCards: 0)
             XCTAssertGreaterThan(content, card, "\(mode) card must leave room for the notch gap")
             XCTAssertEqual(content - card, ExpandedPanelGeometry.notchGap(for: mode), accuracy: 0.001)
         }

@@ -51,7 +51,9 @@ final class NotchWindowController: NSObject {
         return NSSize(
             width: ExpandedPanelGeometry.width(for: mode),
             height: ScreenUtils.notchHeight
-                + ExpandedPanelGeometry.windowContentHeight(for: mode, snapshot: appState.snapshot)
+                + ExpandedPanelGeometry.windowContentHeight(
+                    for: mode,
+                    extraCards: appSettings.expandedExtraCardCount(for: appState.snapshot))
         )
     }
 

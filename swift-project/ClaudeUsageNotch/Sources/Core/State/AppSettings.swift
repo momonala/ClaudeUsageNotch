@@ -26,10 +26,26 @@ public final class AppSettings: ObservableObject {
     @Published public var showFableInCompact: Bool = true { didSet { persist() } }
     @Published public var showCreditsInCompact: Bool = true { didSet { persist() } }
 
+    /// The Fable window, unless the user has hidden it. Applies to both the
+    /// compact pill and the expanded panel.
+    public func fableWindow(for snapshot: ServiceUsageSnapshot?) -> UsageWindow? {
+        showFableInCompact ? snapshot?.weeklyFableWindow : nil
+    }
+
+    /// The usage-credits window, unless the user has hidden it. Applies to both
+    /// the compact pill and the expanded panel.
+    public func creditWindow(for snapshot: ServiceUsageSnapshot?) -> UsageWindow? {
+        showCreditsInCompact ? snapshot?.creditWindow : nil
+    }
+
     /// Optional rows (Fable, credits) the compact pill shows for this snapshot.
     public func compactExtraWindows(for snapshot: ServiceUsageSnapshot?) -> [UsageWindow] {
-        [showFableInCompact ? snapshot?.weeklyFableWindow : nil,
-         showCreditsInCompact ? snapshot?.creditWindow : nil].compactMap { $0 }
+        [fableWindow(for: snapshot), creditWindow(for: snapshot)].compactMap { $0 }
+    }
+
+    /// Optional cards (Fable, credits) the expanded usage panel shows.
+    public func expandedExtraCardCount(for snapshot: ServiceUsageSnapshot?) -> Int {
+        compactExtraWindows(for: snapshot).count
     }
 
     /// The sync server's base URL, or a path under it. Nil when sync is off or

@@ -44,15 +44,15 @@ enum ExpandedPanelGeometry {
     static let usageFirstExtraCard: CGFloat = 5
     static let usageExtraCard:      CGFloat = 38
 
-    static func cardHeight(for mode: ExpandedMode, snapshot: ServiceUsageSnapshot?) -> CGFloat {
+    static func cardHeight(for mode: ExpandedMode, extraCards: Int) -> CGFloat {
         let base = cardHeight(for: mode)
-        guard mode == .usage, let cards = snapshot?.extraWindowCount, cards > 0 else { return base }
-        return base + usageFirstExtraCard + CGFloat(cards - 1) * usageExtraCard
+        guard mode == .usage, extraCards > 0 else { return base }
+        return base + usageFirstExtraCard + CGFloat(extraCards - 1) * usageExtraCard
     }
 
     /// Panel content height below the screen top, excluding the notch overlap.
     /// Callers add `ScreenUtils.notchHeight` to get the full panel height.
-    static func windowContentHeight(for mode: ExpandedMode, snapshot: ServiceUsageSnapshot?) -> CGFloat {
-        cardHeight(for: mode, snapshot: snapshot) + notchGap(for: mode)
+    static func windowContentHeight(for mode: ExpandedMode, extraCards: Int) -> CGFloat {
+        cardHeight(for: mode, extraCards: extraCards) + notchGap(for: mode)
     }
 }

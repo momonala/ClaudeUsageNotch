@@ -102,20 +102,20 @@ struct InlineSettingsView: View {
                     .accessibilityLabel("Agent status glow")
             }
 
-            SettingsRow("Fable bar in notch",
-                        caption: "Show the weekly Fable limit in the compact bar") {
+            SettingsRow("Show Fable limit",
+                        caption: "Show the weekly Fable limit in the compact bar and the expanded panel") {
                 Toggle("", isOn: $appSettings.showFableInCompact)
                     .toggleStyle(.notchSwitch)
                     .labelsHidden()
-                    .accessibilityLabel("Fable bar in notch")
+                    .accessibilityLabel("Show Fable limit")
             }
 
-            SettingsRow("Credits bar in notch",
-                        caption: "Show usage credits in the compact bar") {
+            SettingsRow("Show usage credits",
+                        caption: "Show usage credits in the compact bar and the expanded panel") {
                 Toggle("", isOn: $appSettings.showCreditsInCompact)
                     .toggleStyle(.notchSwitch)
                     .labelsHidden()
-                    .accessibilityLabel("Credits bar in notch")
+                    .accessibilityLabel("Show usage credits")
             }
 
             SettingsRow("Check usage every") {
