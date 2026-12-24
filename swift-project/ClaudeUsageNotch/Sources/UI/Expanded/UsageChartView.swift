@@ -179,6 +179,28 @@ struct UsageChartView: View {
                 windowSection("WEEK · 7D", window: weeklyWindow, series: data.weekly,
                               xAxis: { dayAxis })
 
+                divider.padding(.top, 10)
+                analyticsHeader("USAGE BY HOUR · AVG \(lookback.rawValue)").padding(.top, 8)
+                hourlyActivityChart
+                    .frame(height: 88)
+                    .padding(.top, 5)
+
+                divider.padding(.top, 10)
+                averagedHeader("SESSIONS PER \(lookback.granularity.unitLabel) · \(lookback.rawValue)",
+                               average30D: String(format: "%.1f", data.analytics.averageDailySessions30D))
+                    .padding(.top, 8)
+                seriesChart(data.analytics.dailySessions, yLabel: "Sessions") { $0 == $0.rounded() ? "\(Int($0))" : nil }
+                    .frame(height: 88)
+                    .padding(.top, 5)
+
+                divider.padding(.top, 10)
+                averagedHeader("SPEND PER \(lookback.granularity.unitLabel) · \(lookback.rawValue)",
+                               average30D: String(format: "$%.2f", data.analytics.averageDailyCost30D))
+                    .padding(.top, 8)
+                seriesChart(data.analytics.dailyCost, yLabel: "Cost") { String(format: "$%.2f", $0) }
+                    .frame(height: 88)
+                    .padding(.top, 5)
+
                 if let creditWindow {
                     divider.padding(.top, 10)
                     sectionHeader("USAGE CREDITS · MONTH", window: creditWindow).padding(.top, 8)
@@ -186,26 +208,8 @@ struct UsageChartView: View {
                         .frame(height: 108)
                         .padding(.top, 5)
                 }
-
-                divider.padding(.top, 10)
-                analyticsHeader("SPEND PER \(lookback.granularity.unitLabel) · \(lookback.rawValue)").padding(.top, 8)
-                seriesChart(data.analytics.dailyCost, yLabel: "Cost") { String(format: "$%.2f", $0) }
-                    .frame(height: 88)
-                    .padding(.top, 5)
-
-                divider.padding(.top, 10)
-                analyticsHeader("USAGE BY HOUR · \(lookback.rawValue)").padding(.top, 8)
-                hourlyActivityChart
-                    .frame(height: 88)
-                    .padding(.top, 5)
-
-                divider.padding(.top, 10)
-                analyticsHeader("SESSIONS PER \(lookback.granularity.unitLabel) · \(lookback.rawValue)").padding(.top, 8)
-                seriesChart(data.analytics.dailySessions, yLabel: "Sessions") { $0 == $0.rounded() ? "\(Int($0))" : nil }
-                    .frame(height: 88)
-                    .padding(.top, 5)
-                    .padding(.bottom, 10)
             }
+            .padding(.bottom, 10)
         }
     }
 
@@ -275,6 +279,17 @@ struct UsageChartView: View {
 
     private var divider: some View {
         Rectangle().fill(Theme.stroke).frame(height: 0.5)
+    }
+
+    private func averagedHeader(_ label: String, average30D: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            analyticsHeader(label)
+            Spacer()
+            analyticsHeader("AVG 30D")
+            Text("\(average30D)/day")
+                .font(Theme.numericFont)
+                .foregroundColor(Theme.textPrimary)
+        }
     }
 
     private func sectionHeader(_ label: String, window: UsageWindow?) -> some View {

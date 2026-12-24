@@ -65,6 +65,8 @@ struct RemoteAnalytics: Decodable {
     let weeklyCost:       Double
     let monthCost:        Double
     let lifetimeCost:     Double
+    let averageDailyCost30D:     Double
+    let averageDailySessions30D: Double
     let cacheHitRate:     Double
     let cacheSavingsUSD:  Double
     let tokenTypes:       TokenTypes
@@ -86,6 +88,8 @@ struct RemoteAnalytics: Decodable {
         case weeklyCost       = "weekly_cost"
         case monthCost        = "month_cost"
         case lifetimeCost     = "lifetime_cost"
+        case averageDailyCost30D     = "average_daily_cost_30d"
+        case averageDailySessions30D = "average_daily_sessions_30d"
         case cacheHitRate     = "cache_hit_rate"
         case cacheSavingsUSD  = "cache_savings_usd"
         case tokenTypes       = "token_types"
@@ -109,6 +113,8 @@ struct RemoteAnalytics: Decodable {
             weeklyCost:      weeklyCost,
             monthCost:       monthCost,
             lifetimeCost:    lifetimeCost,
+            averageDailyCost30D:     averageDailyCost30D,
+            averageDailySessions30D: averageDailySessions30D,
             cacheHitRate:    cacheHitRate,
             cacheSavingsUSD: cacheSavingsUSD,
             tokenTypes: TokenTypeBreakdown(
