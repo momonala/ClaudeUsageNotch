@@ -1,29 +1,29 @@
 import Foundation
 
+/// Reads Claude Code's local transcripts.
 enum LocalHistoryReader {
-    static func read(since: Date) -> [UsageRecord] {
-        let claudeDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".claude/projects")
-        guard FileManager.default.fileExists(atPath: claudeDir.path) else { return [] }
+    static let transcriptsFolder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/projects")
 
-        var records: [UsageRecord] = []
-        for file in findJSONLFiles(in: claudeDir) {
-            guard let lines = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            for line in lines.split(separator: "\n", omittingEmptySubsequences: true) {
-                guard let record = parseAssistantLine(Data(line.utf8), since: since) else { continue }
-                records.append(record)
-            }
+    /// Assistant lines timestamped at or after `since`. Files not modified since then are skipped unread.
+    static func read(since: Date, in folder: URL = transcriptsFolder) -> [UsageRecord] {
+        transcripts(in: folder, modifiedSince: since).flatMap { file -> [UsageRecord] in
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").compactMap { parseAssistantLine(Data($0.utf8), since: since) }
         }
-        return records
     }
 
-    private static func findJSONLFiles(in dir: URL) -> [URL] {
-        guard let enumerator = FileManager.default.enumerator(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
+    private static func transcripts(in folder: URL, modifiedSince since: Date) -> [URL] {
+        let files = FileManager.default.enumerator(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ) else { return [] }
-        return enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" }
+        )
+        return (files?.compactMap { $0 as? URL } ?? []).filter { file in
+            guard file.pathExtension == "jsonl" else { return false }
+            let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return modified.map { $0 >= since } ?? true
+        }
     }
 
     private static func parseAssistantLine(_ data: Data, since: Date) -> UsageRecord? {

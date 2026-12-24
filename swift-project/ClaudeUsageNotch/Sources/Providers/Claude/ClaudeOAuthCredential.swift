@@ -15,7 +15,6 @@ struct ClaudeOAuthCredential {
     let accessToken: String
     let refreshToken: String?
     let expiresAt: Date?
-    let orgId: String?
 
     var isLikelyExpired: Bool {
         guard let exp = expiresAt else { return false }
@@ -94,13 +93,10 @@ struct ClaudeOAuthCredential {
         guard let token, !token.isEmpty else { return nil }
 
         let refresh = (oauth["refreshToken"] as? String) ?? (json["refreshToken"] as? String)
-        let org = (json["organizationUuid"] as? String)
-               ?? (oauth["organizationUuid"] as? String)
         return ClaudeOAuthCredential(
             accessToken: token,
             refreshToken: (refresh?.isEmpty == false) ? refresh : nil,
-            expiresAt: parseExpiry(from: oauth) ?? parseExpiry(from: json),
-            orgId: (org.flatMap { UUID(uuidString: $0) != nil ? $0 : nil })
+            expiresAt: parseExpiry(from: oauth) ?? parseExpiry(from: json)
         )
     }
 

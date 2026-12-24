@@ -16,7 +16,7 @@ public enum ProviderError: Error, Hashable, CustomStringConvertible {
         case .unauthorized:       return "Authentication expired"
         case .rateLimited:        return "Rate limited"
         // Fixed strings: `URLError.localizedDescription` can carry request
-        // URLs (with orgId) and system paths.
+        // URLs and system paths.
         case .transport:          return "Network error — check your connection."
         case .decoding(let m):    return "Response schema changed: \(m)"
         case .server(let code):   return "Server error (\(code))"

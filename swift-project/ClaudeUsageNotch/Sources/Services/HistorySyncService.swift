@@ -4,7 +4,7 @@ import Combine
 /// Pushes locally-parsed `UsageRecord`s to the sync server on a timer.
 ///
 /// Disabled entirely when `apiBaseURL` is empty. The `lastSyncedAt` cursor only
-/// advances on a 200 response, so a failed POST is retried on the next tick; the
+/// advances once every batch succeeds, so a failed POST is retried on the next tick; the
 /// server dedupes by `request_id`, making retries safe.
 @MainActor
 final class HistorySyncService {
@@ -12,6 +12,12 @@ final class HistorySyncService {
     private var timer: Timer?
     private var cancellables = Set<AnyCancellable>()
     private var isSyncing = false
+
+    /// Claude Code can write a line some time after its timestamp, so each sync looks back a
+    /// little further than the last one ended.
+    private static let overlap: TimeInterval = 600
+    /// Keeps each POST well under the server's 5 MB body limit.
+    private static let batchSize = 2000
 
     private static let lastSyncedKey = "claudeusagenotch.lastSyncedAt"
 
@@ -67,29 +73,16 @@ final class HistorySyncService {
         isSyncing = true
         defer { isSyncing = false }
 
-        let since = lastSyncedAt
         let syncStart = Date()
+        let since = lastSyncedAt.addingTimeInterval(-Self.overlap)
         let records = await Task.detached(priority: .utility) {
             LocalHistoryReader.read(since: since)
         }.value
 
-        guard !records.isEmpty else {
-            lastSyncedAt = syncStart
-            return
-        }
-
         do {
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(DeviceName.headerValue, forHTTPHeaderField: DeviceName.header)
-            ServerAccess.authorize(&request)
-            request.httpBody = try UsageRecord.apiEncoder.encode(records)
-
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                NSLog("[ClaudeUsageNotch] sync POST non-200; will retry next tick")
-                return
+            for start in stride(from: 0, to: records.count, by: Self.batchSize) {
+                let batch = records[start..<min(start + Self.batchSize, records.count)]
+                try await SyncServer.post(Array(batch), to: url)
             }
             lastSyncedAt = syncStart
         } catch {

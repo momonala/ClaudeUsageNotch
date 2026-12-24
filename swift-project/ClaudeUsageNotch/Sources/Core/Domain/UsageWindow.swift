@@ -89,6 +89,19 @@ public struct UsageWindow: Codable, Hashable {
         return min(1, max(0, elapsed / windowDuration))
     }
 
+    /// Percent used at reset if the current pace holds. Nil early in the window, when a
+    /// little usage would project to a wild number.
+    public func projectedPercentAtReset(now: Date = Date()) -> Double? {
+        guard let progress = expectedProgress(now: now), progress >= 0.1 else { return nil }
+        return effectivePercentUsed(now: now) / progress
+    }
+
+    /// When the current window began, or the last one's end if no new window has been polled yet.
+    public func startedAt(now: Date = Date()) -> Date? {
+        guard let resetAt else { return nil }
+        return hasResetPassed(now: now) ? resetAt : resetAt.addingTimeInterval(-windowDuration)
+    }
+
     /// Components are floored in both widths: "2h" means at least two hours to
     /// go, never less.
     public enum CountdownWidth {

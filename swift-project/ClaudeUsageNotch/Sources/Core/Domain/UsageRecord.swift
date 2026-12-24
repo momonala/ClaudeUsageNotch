@@ -36,32 +36,3 @@ struct UsageRecord: Encodable {
         case ephemeral1hTokens = "ephemeral_1h_tokens"
     }
 }
-
-// MARK: - API JSON coders
-
-extension UsageRecord {
-    /// Encoder/decoder for the sync server. Timestamps are ISO8601 with a trailing `Z`.
-    static let apiEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .custom { date, encoder in
-            var container = encoder.singleValueContainer()
-            try container.encode(iso8601Millis.string(from: date))
-        }
-        return encoder
-    }()
-
-    static let apiDecoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            guard let date = iso8601Millis.date(from: raw) ?? iso8601Plain.date(from: raw) else {
-                throw DecodingError.dataCorruptedError(
-                    in: container, debugDescription: "Unrecognised timestamp: \(raw)"
-                )
-            }
-            return date
-        }
-        return decoder
-    }()
-}

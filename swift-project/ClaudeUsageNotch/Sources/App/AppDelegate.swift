@@ -27,7 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         coordinator = UsageCoordinator(
             appState: appState,
             appSettings: appSettings,
-            authService: AuthService.shared,
             usageService: UsageService.shared,
             notifications: NotificationService.shared
         )
@@ -72,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .sink { [weak self] show in self?.presentOnboarding(show: show) }
             .store(in: &cancellables)
 
-        if !AuthService.shared.hasAnyConfiguredProvider() {
+        if !ClaudeOAuthCredential.isAvailable() {
             appState.showOnboarding = true
         }
     }
@@ -88,13 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             appSettings: appSettings,
             onCredentialsSaved: { [weak self] in
                 self?.coordinator?.onCredentialsSaved()
-            },
-            onContentHeightChange: { [weak self] height in
-                self?.resizeOnboardingWindow(toContentHeight: height)
             }
         )
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: NSSize(width: 420, height: 365)),
+            contentRect: NSRect(origin: .zero, size: NSSize(width: 360, height: 190)),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -108,24 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         onboardingWindow = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-    }
-
-    /// Resizes the onboarding window to hug the current step's content, top
-    /// edge anchored so the header doesn't jump as the height changes.
-    private func resizeOnboardingWindow(toContentHeight height: CGFloat) {
-        guard let window = onboardingWindow else { return }
-        let targetContentSize = NSSize(width: 420, height: height)
-        let targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContentSize))
-        guard abs(targetFrame.height - window.frame.height) > 0.5 else { return }
-        var newFrame = window.frame
-        let deltaHeight = targetFrame.height - newFrame.height
-        newFrame.size.height = targetFrame.height
-        newFrame.origin.y -= deltaHeight
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(newFrame, display: true)
-        }
     }
 
     func windowWillClose(_ notification: Notification) {

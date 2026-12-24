@@ -7,7 +7,6 @@ import Combine
 public final class UsageCoordinator {
     private let appState: AppState
     private let appSettings: AppSettings
-    private let authService: AuthService
     private let usageService: UsageService
     private let notifications: NotificationService
     private var cancellables = Set<AnyCancellable>()
@@ -15,13 +14,11 @@ public final class UsageCoordinator {
     public init(
         appState: AppState,
         appSettings: AppSettings,
-        authService: AuthService,
         usageService: UsageService,
         notifications: NotificationService
     ) {
         self.appState = appState
         self.appSettings = appSettings
-        self.authService = authService
         self.usageService = usageService
         self.notifications = notifications
     }
@@ -95,7 +92,7 @@ public final class UsageCoordinator {
             .sink { [weak self] interval in self?.usageService.updateInterval(interval) }
             .store(in: &cancellables)
 
-        let hasCredentials = authService.hasAnyConfiguredProvider()
+        let hasCredentials = ClaudeOAuthCredential.isAvailable()
         appState.connection.reduce(.started(hasCredentials: hasCredentials))
         if hasCredentials {
             usageService.start(interval: appSettings.pollIntervalSeconds)

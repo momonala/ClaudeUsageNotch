@@ -1,6 +1,6 @@
 import Foundation
 
-/// Raw DTOs for the claude.ai usage endpoint.
+/// Raw DTOs for the OAuth usage endpoint.
 ///
 /// Sample response (see docs/samples/claude_usage.json):
 /// ```json
@@ -88,14 +88,6 @@ struct ClaudeUsageDTO: Decodable {
                 return Double(amountMinor) / pow(10.0, Double(places))
             }
         }
-    }
-}
-
-struct ClaudeBootstrapDTO: Decodable {
-    let account: Account?
-
-    struct Account: Decodable {
-        let lastActiveOrgId: String?
     }
 }
 

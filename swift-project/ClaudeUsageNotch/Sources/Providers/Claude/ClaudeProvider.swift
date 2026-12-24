@@ -1,100 +1,31 @@
 import Foundation
 
-/// Reads Claude's usage endpoints, resolving auth fresh on every fetch:
-///
-///   1. Claude CLI OAuth token → Bearer against
-///      `api.anthropic.com/api/oauth/usage` (scoped, short-lived, preferred)
-///   2. Keychain session cookie → `claude.ai/api/organizations/{org}/usage`
-///      (full account access, fallback)
-///
-/// When OAuth succeeds the cookie is never read from the keychain at all.
+/// Reads the plan's usage with Claude Code's own OAuth token.
 final class ClaudeProvider {
     private let session: URLSession
-    private let authService: AuthService
 
-    init(session: URLSession = .shared, authService: AuthService = .shared) {
+    init(session: URLSession = .shared) {
         self.session = session
-        self.authService = authService
     }
 
     func fetchUsage() async throws -> ServiceUsageSnapshot {
-        let ctx = try await resolveAuthContext()
-
-        let url = switch ctx.auth {
-        case .bearer: ClaudeEndpoint.oauthUsage
-        case .cookie: ClaudeEndpoint.usage(orgId: ctx.orgId)
-        }
-        let data = try await get(url: url, auth: ctx.auth)
-
-        do {
-            let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: data)
-            return try ClaudeUsageMapper.snapshot(from: dto)
-        } catch let e as ProviderError { throw e }
-        catch { throw ProviderError.decoding(error.localizedDescription) }
-    }
-
-    // MARK: - Auth resolution
-
-    private enum Auth {
-        case bearer(String)
-        case cookie(String)
-    }
-
-    private struct AuthContext {
-        let auth: Auth
-        let orgId: String
-    }
-
-    /// Throws `missingCredentials` when neither tier is available, or the
-    /// specific auth error from whichever tier was attempted.
-    private func resolveAuthContext() async throws -> AuthContext {
-        if let oauthCred = await ClaudeOAuthCredential.current(session: session) {
-            // No bootstrap round-trip: that endpoint is Cloudflare-gated, so a
-            // call would look like a rejected token and drop us to the cookie tier.
-            return AuthContext(auth: .bearer(oauthCred.accessToken), orgId: oauthCred.orgId ?? "")
-        }
-
-        let cookie = try currentCookie()
-        if let orgFromCookie = ClaudeCredential(cookie: cookie).orgIdFromCookie {
-            return AuthContext(auth: .cookie(cookie), orgId: orgFromCookie)
-        }
-        let orgId = try await bootstrapOrgId(auth: .cookie(cookie))
-        return AuthContext(auth: .cookie(cookie), orgId: orgId)
-    }
-
-    private func bootstrapOrgId(auth: Auth) async throws -> String {
-        let data = try await get(url: ClaudeEndpoint.bootstrap, auth: auth)
-        do {
-            let dto = try JSONDecoder().decode(ClaudeBootstrapDTO.self, from: data)
-            guard let orgId = dto.account?.lastActiveOrgId,
-                  UUID(uuidString: orgId) != nil else {
-                throw ProviderError.decoding("bootstrap missing or invalid lastActiveOrgId")
-            }
-            return orgId
-        } catch let e as ProviderError { throw e }
-        catch { throw ProviderError.decoding("bootstrap parse: \(error.localizedDescription)") }
-    }
-
-    private func currentCookie() throws -> String {
-        guard let cred: ClaudeCredential = authService.loadCredential(),
-              !cred.cookie.isEmpty else {
+        guard let credential = await ClaudeOAuthCredential.current(session: session) else {
             throw ProviderError.missingCredentials
         }
-        return cred.cookie
+        let data = try await getUsage(token: credential.accessToken)
+        do {
+            return try ClaudeUsageMapper.snapshot(from: JSONDecoder().decode(ClaudeUsageDTO.self, from: data))
+        } catch let error as ProviderError {
+            throw error
+        } catch {
+            throw ProviderError.decoding(error.localizedDescription)
+        }
     }
 
-    // MARK: - HTTP
-
-    private func get(url: URL, auth: Auth) async throws -> Data {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.httpMethod = "GET"
-
-        switch auth {
-        case .cookie(let c):
-            for (k, v) in ClaudeEndpoint.headers(cookie: c) { request.setValue(v, forHTTPHeaderField: k) }
-        case .bearer(let t):
-            for (k, v) in ClaudeEndpoint.oauthUsageHeaders(token: t) { request.setValue(v, forHTTPHeaderField: k) }
-        }
+    private func getUsage(token: String) async throws -> Data {
+        var request = URLRequest(url: ClaudeEndpoint.oauthUsage,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.allHTTPHeaderFields = ClaudeEndpoint.oauthUsageHeaders(token: token)
 
         let (data, response): (Data, URLResponse)
         do {

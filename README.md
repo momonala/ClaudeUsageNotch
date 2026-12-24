@@ -178,7 +178,8 @@ Sources/
 │   │   ├── UsageWindow.swift      One quota window: pace, status, reset helpers
 │   │   ├── Timestamps.swift       The two ISO8601 shapes every wire format here uses
 │   │   ├── Status.swift           UsageStatus, ProviderError
-│   │   ├── AnalyticsData.swift    Cost/token/model/project/skill breakdowns for the analytics chart
+│   │   ├── AnalyticsData.swift    The sync server's analytics response
+│   │   ├── AnalyticsPeriod.swift  1D / 7D / 30D / All
 │   │   ├── QuotaSnapshotPayload.swift  Payload POSTed to the sync server's quota_snapshots table
 │   │   └── AgentStatus.swift      Aggregated local Claude Code session status (idle/completed/working/needsInput)
 │   └── State/
@@ -190,8 +191,7 @@ Sources/
 │
 ├── Providers/
 │   └── Claude/
-│       ├── ClaudeProvider.swift   OAuth + cookie auth; session + weekly fetch
-│       ├── ClaudeCredential.swift  The keychain-stored session cookie
+│       ├── ClaudeProvider.swift   Fetches plan usage with the CLI's OAuth token
 │       ├── ClaudeOAuthCredential.swift  CLI token: file → mirror → refresh → Keychain
 │       ├── ClaudeOAuthRefresher.swift   refresh_token grant, so the CLI item is read once
 │       ├── ClaudeEndpoint.swift
@@ -200,10 +200,9 @@ Sources/
 ├── Services/
 │   ├── UsageService.swift         Polling loop + exponential backoff
 │   ├── UsageCoordinator.swift     UsageService → AppState → NotificationService
-│   ├── AuthService.swift          Keychain + CLI OAuth detection
 │   ├── NotificationService.swift  In-app banners at configurable thresholds
 │   ├── LocalHistoryReader.swift   Reads ~/.claude/projects/**/*.jsonl; feeds the sync push
-│   ├── RemoteHistoryReader.swift  Fetches pre-aggregated analytics from the sync server (the chart's only source)
+│   ├── SyncServer.swift           HTTP client for the sync server: analytics GET, record and quota POSTs
 │   ├── HistorySyncService.swift   Timer-driven push of local records to the sync server
 │   ├── QuotaSyncService.swift     Pushes each polled session/weekly % to the sync server (ground truth for the chart)
 │   ├── IncidentMonitor.swift      Polls Anthropic status page
@@ -227,9 +226,10 @@ Sources/
     │   ├── HeaderRow.swift          Pin badge, mode buttons, hide, quit
     │   ├── UsageCard.swift          One quota window: title, reset info, bar, percentage
     │   ├── ResetHeaderLabel.swift   Countdown · reset time/date · expected usage
-    │   ├── UsageChartView.swift     Analytics view: pickers, charts, axes, data loading
-    │   ├── QuotaSeries.swift        Token buckets → "% quota over time" (polled or reconstructed)
-    │   ├── AnalyticsBreakdowns.swift Cost pills and the right column's ranked breakdowns
+    │   ├── UsageChartView.swift     Analytics view: layout and data loading
+    │   ├── AnalyticsCharts.swift    The charts, their marks and axes
+    │   ├── QuotaSeries.swift        Token buckets + polled readings → "% quota over time"
+    │   ├── AnalyticsBreakdowns.swift API value figures and the right column's breakdowns
     │   └── InlineSettingsView.swift Grouped-form settings pane rendered inline in the notch panel
     ├── Onboarding/OnboardingView.swift
     └── Theme/                       Theme · NotchToggleStyles · NotchPillShape · RetroMascot
@@ -240,7 +240,7 @@ Sources/
 ## Data flow
 
 ```
-AuthService (Keychain / CLI OAuth)
+ClaudeOAuthCredential (Claude Code login)
     │
     ▼
 UsageService (poll loop + backoff)
@@ -261,7 +261,7 @@ UsageService (poll loop + backoff)
     └─ LocalHistoryReader ──► HistorySyncService (timer) ──POST──► sync server   (when apiBaseURL set)
 
 UsageChartView (analytics mode only; not part of the poll loop)
-    └─ RemoteHistoryReader.fetchAnalytics ──GET──► sync server   (pre-aggregated; requires apiBaseURL)
+    └─ SyncServer.fetchAnalytics ──GET──► sync server   (pre-aggregated; requires apiBaseURL)
 ```
 
 `AppState` is the primary `ObservableObject` for runtime data. `AppSettings` holds persisted preferences separately so settings changes don't re-trigger usage observers.
@@ -277,7 +277,7 @@ The analytics chart does not poll — on switching to analytics mode it fetches 
 | Mode | Content |
 |------|---------|
 | `.usage` | Session card + weekly card + reset countdown |
-| `.analytics` | Cost/token breakdowns by model, project, and skill, plus daily/hourly activity charts (`UsageChartView`, backed by `AnalyticsData`) |
+| `.analytics` | API value and tokens by model, project and skill, plus quota, session and hourly charts (`UsageChartView`, backed by `AnalyticsData`) |
 | `.settings` | Inline settings: poll interval, notification thresholds, hide toggle |
 
 Mode buttons live in `HeaderRow`. Settings are no longer a separate window — they render directly in the notch panel.
@@ -380,13 +380,9 @@ miss along its edge would collapse it mid-interaction.
 
 ## Auth
 
-Claude auth is tried in this order:
-
-1. **CLI OAuth** — `~/.claude/.credentials.json`, the app-owned mirror, an in-process
-   token refresh, or the `Claude Code-credentials` Keychain item (in that order)
-2. **Session cookie** — pasted from a claude.ai browser session, stored in Keychain
-
-Onboarding skips the cookie step when CLI OAuth is detected.
+The app uses Claude Code's own login, so signing in means running `claude` once. It looks for the
+token in `~/.claude/.credentials.json`, then the app-owned mirror, an in-process token refresh, and
+last the `Claude Code-credentials` Keychain item.
 
 ### Why the app refreshes its own token
 
@@ -546,7 +542,7 @@ Sync is **off by default** and enabled by setting a base URL in the inline setti
 (e.g. `http://raspberrypi.local:5014`); an empty URL disables it entirely.
 
 When the server sits behind Cloudflare Access (`https://claude-usage-notch-server.mnalavadi.org`),
-store an Access service token in the login Keychain once per Mac. `ServerAccess` sends it
+store an Access service token in the login Keychain once per Mac. `SyncServer` sends it
 on every sync request; without both items, requests go out without the headers and Access
 rejects them.
 
@@ -558,10 +554,12 @@ security add-generic-password -U -s com.claudeusagenotch.server-access -a client
 The first read after a rebuild may show a Keychain prompt; choose "Always Allow".
 
 - **Producer** — `HistorySyncService` POSTs new records on a timer (`syncIntervalSeconds`,
-  default 10 min). A `lastSyncedAt` cursor (in `UserDefaults`) only advances on a `200`,
-  so failed pushes retry next tick; the server dedupes by `request_id`, making retries safe.
+  default 10 min), 2,000 per request. A `lastSyncedAt` cursor (in `UserDefaults`) only advances
+  once every batch succeeds, so failed pushes retry next tick; the server dedupes by `request_id`,
+  making retries safe. Each sync looks back 10 minutes past the cursor, because Claude Code can
+  write a line after its timestamp, and skips transcripts not modified since then.
 - **Consumer** — `UsageChartView` fetches pre-aggregated analytics from
-  `GET /api/analytics` via `RemoteHistoryReader.fetchAnalytics` (5 s timeout). There is
+  `GET /api/analytics` via `SyncServer.fetchAnalytics` (8 s timeout). There is
   **no** local fallback: with no `apiBaseURL`, or an unreachable Pi, the chart shows
   nothing/an error rather than re-parsing local JSONL.
 
@@ -574,12 +572,16 @@ merges into one row per request regardless of which machine sent it.
 
 ### Quota snapshots — real history for the % Quota chart
 
-On every successful poll, `QuotaSyncService` POSTs the live `five_hour`/`seven_day`
-utilization straight to `quota_snapshots`. `GET /api/analytics` returns this as
-`session_quota_history` / `weekly_quota_history`; `UsageChartView`'s "% Quota" toggle
-plots it as a step function (each reading held until the next one), falling back to a
-token-share estimate only where no real reading exists yet (history predating this
-feature, or before the app has been open long enough to cover the chart's lookback).
+On every successful poll, `QuotaSyncService` POSTs the live utilization of each window to
+`quota_snapshots`. The "% Quota" toggle plots these as a step function: each reading holds until the
+next one, and shows 0 before the first.
+
+### API value, not spend
+
+Dollar figures are what the usage would have cost at Anthropic's API list prices. A Claude plan
+charges a flat price, so they measure how much you get from it, not what you pay. The prices live in
+the server's `src/pricing.py`; a model missing from it is named in the panel's footer and counts as $0.
+"Projected" in the weekly header is the percentage at reset if the pace so far holds.
 
 ---
 

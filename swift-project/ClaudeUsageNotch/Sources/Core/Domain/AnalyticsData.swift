@@ -1,73 +1,70 @@
 import Foundation
 
-struct RankedItem: Identifiable {
-    let id: String
-    let label: String
-    let tokens: Int
-    let fraction: Double
-}
-
-struct TokenTypeBreakdown {
-    let inputFraction:       Double
-    let outputFraction:      Double
-    let cacheCreateFraction: Double
-    let cacheReadFraction:   Double
-
-    let inputTokens:       Int
-    let outputTokens:      Int
-    let cacheCreateTokens: Int
-    let cacheReadTokens:   Int
-}
-
-struct DailyValue: Identifiable {
-    let date:  Date
-    let value: Double
-    var id: Date { date }
-}
-
-struct HourlyValue: Identifiable {
-    let hour:  Int
-    let value: Double
-    var id: Int { hour }
-}
-
-struct AnalyticsData {
-    let sessionCost:       Double
-    let todayCost:         Double
-    let weeklyCost:        Double
-    let monthCost:         Double
-    let lifetimeCost:      Double
-
-    let averageDailyCost30D:     Double
-    let averageDailySessions30D: Double
-
-    let cacheHitRate:      Double   // cacheRead / (input + cacheRead + cacheCreate), 0–1
-    let cacheSavingsUSD:   Double
-
-    let tokenTypes:        TokenTypeBreakdown
-
-    let modelBreakdown:    [RankedItem]   // top 3
-    let projectBreakdown:  [RankedItem]   // top 5
-    let skillBreakdown:    [RankedItem]   // top 5, nil skills excluded
-
-    let dailyCost:         [DailyValue]   // spend per bucket; bucket width follows the lookback (hour/day/month)
-    let dailySessions:     [DailyValue]   // distinct sessions per bucket; same bucketing as dailyCost
-    let hourlyActivity:    [HourlyValue]  // avg requests per hour-of-day across the lookback period
-
-    var averageDailyCost: Double {
-        weeklyCost / 7
+/// The sync server's `GET /api/analytics` response. Costs are what the usage would have cost at
+/// Anthropic's API list prices, not what the plan charges.
+struct AnalyticsData: Decodable {
+    struct Costs: Decodable {
+        let session:  Double
+        let today:    Double
+        let week:     Double
+        let month:    Double
+        let lifetime: Double
     }
 
-    static let empty = AnalyticsData(
-        sessionCost: 0, todayCost: 0, weeklyCost: 0, monthCost: 0, lifetimeCost: 0,
-        averageDailyCost30D: 0, averageDailySessions30D: 0,
-        cacheHitRate: 0, cacheSavingsUSD: 0,
-        tokenTypes: TokenTypeBreakdown(inputFraction: 0, outputFraction: 0,
-                                       cacheCreateFraction: 0, cacheReadFraction: 0,
-                                       inputTokens: 0, outputTokens: 0,
-                                       cacheCreateTokens: 0, cacheReadTokens: 0),
-        modelBreakdown: [], projectBreakdown: [], skillBreakdown: [],
-        dailyCost: [], dailySessions: [], hourlyActivity: []
-    )
+    /// Per day over the last 30 days, idle days included.
+    struct DailyAverage: Decodable {
+        let cost:     Double
+        let sessions: Double
+    }
 
+    struct BreakdownItem: Decodable, Identifiable {
+        let label:    String
+        let tokens:   Int
+        let cost:     Double
+        let fraction: Double
+        var id: String { label }
+    }
+
+    struct DatedValue: Decodable, Identifiable {
+        let date:  Date
+        let value: Double
+        var id: Date { date }
+    }
+
+    struct HourlyValue: Decodable, Identifiable {
+        let hour:  Int
+        let value: Double
+        var id: Int { hour }
+    }
+
+    struct TokenBucket: Decodable {
+        let timestamp: Date
+        let tokens:    Int
+    }
+
+    struct QuotaReading: Decodable {
+        let timestamp:   Date
+        let percentUsed: Double
+        let resetsAt:    Date?
+    }
+
+    let costs:          Costs
+    let dailyAverage:   DailyAverage
+    let unpricedModels: [String]
+    let cacheHitRate:   Double
+
+    let tokenTypes: [BreakdownItem]
+    let models:     [BreakdownItem]
+    let projects:   [BreakdownItem]
+    let skills:     [BreakdownItem]
+
+    let costSeries:     [DatedValue]
+    let sessionSeries:  [DatedValue]
+    let hourlyActivity: [HourlyValue]
+
+    let sessionBuckets:      [TokenBucket]
+    let weeklyBuckets:       [TokenBucket]
+    let sessionQuotaHistory: [QuotaReading]
+    let weeklyQuotaHistory:  [QuotaReading]
+    let creditQuotaHistory:  [QuotaReading]
 }

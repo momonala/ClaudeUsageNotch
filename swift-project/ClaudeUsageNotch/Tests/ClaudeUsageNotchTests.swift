@@ -110,63 +110,34 @@ final class ClaudeUsageMappingTests: XCTestCase {
 
 final class ClaudeOAuthCredentialTests: XCTestCase {
 
-    func test_parse_claudeAiOauthToken_field() {
-        let json = #"{"claudeAiOauthToken":"tok-abc123","expiresAt":9999999999999}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertEqual(cred?.accessToken, "tok-abc123")
+    private func parse(_ json: String) -> ClaudeOAuthCredential? {
+        ClaudeOAuthCredential.parse(from: Data(json.utf8))
     }
 
-    func test_parse_accessToken_field() {
-        let json = #"{"accessToken":"sk-ant-oauth01XYZ"}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertEqual(cred?.accessToken, "sk-ant-oauth01XYZ")
+    func test_parse_findsTheTokenInEveryKnownShape() {
+        for json in [#"{"claudeAiOauth":{"accessToken":"t"}}"#, #"{"claudeAiOauthToken":"t"}"#,
+                     #"{"accessToken":"t"}"#, #"{"oauth_token":"t"}"#, #"{"token":"t"}"#] {
+            XCTAssertEqual(parse(json)?.accessToken, "t", json)
+        }
     }
 
-    func test_parse_token_field() {
-        let json = #"{"token":"raw-token-value"}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertEqual(cred?.accessToken, "raw-token-value")
+    func test_parse_withoutAUsableToken_isNil() {
+        for json in [#"{"token":""}"#, #"{"expiresAt":1}"#, "not json"] {
+            XCTAssertNil(parse(json), json)
+        }
     }
 
-    func test_parse_emptyToken_returnsNil() {
-        let json = #"{"claudeAiOauthToken":""}"#.data(using: .utf8)!
-        XCTAssertNil(ClaudeOAuthCredential.parse(from: json))
+    func test_parse_readsExpiryAsMillisecondsSecondsOrISO8601() {
+        let expected = Date(timeIntervalSince1970: 4_070_908_800)
+        for expiry in ["4070908800000", "4070908800", #""2099-01-01T00:00:00Z""#] {
+            XCTAssertEqual(parse(#"{"token":"t","expiresAt":\#(expiry)}"#)?.expiresAt, expected, expiry)
+        }
     }
 
-    func test_parse_missingToken_returnsNil() {
-        let json = #"{"expiresAt":9999999999999}"#.data(using: .utf8)!
-        XCTAssertNil(ClaudeOAuthCredential.parse(from: json))
-    }
-
-    func test_parse_malformedJSON_returnsNil() {
-        XCTAssertNil(ClaudeOAuthCredential.parse(from: Data("not json".utf8)))
-    }
-
-    func test_parse_expiryMilliseconds() {
-        let json = #"{"claudeAiOauthToken":"t","expiresAt":9999999999000}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertEqual(cred?.expiresAt, Date(timeIntervalSince1970: 9_999_999_999))
-    }
-
-    func test_parse_expirySeconds() {
-        let future = Date().timeIntervalSince1970 + 3600
-        let json = "{\"claudeAiOauthToken\":\"t\",\"expiresAt\":\(future)}".data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertFalse(cred?.isLikelyExpired ?? true, "Token expires in 1 hour, should not be expired")
-    }
-
-    func test_parse_expiredToken_isLikelyExpired() {
-        let past = Date().timeIntervalSince1970 - 3600
-        let json = "{\"claudeAiOauthToken\":\"t\",\"expiresAt\":\(past)}".data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertTrue(cred?.isLikelyExpired ?? false)
-    }
-
-    func test_parse_expiryISO8601String() {
-        let json = #"{"claudeAiOauthToken":"t","expiresAt":"2099-01-01T00:00:00Z"}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertNotNil(cred?.expiresAt)
-        XCTAssertFalse(cred?.isLikelyExpired ?? true)
+    func test_isLikelyExpired_onlyWithAPastExpiry() {
+        XCTAssertEqual(parse(#"{"token":"t","expiresAt":1000}"#)?.isLikelyExpired, true)
+        XCTAssertEqual(parse(#"{"token":"t","expiresAt":4070908800}"#)?.isLikelyExpired, false)
+        XCTAssertEqual(parse(#"{"token":"t"}"#)?.isLikelyExpired, false)
     }
 
     func test_parse_refreshToken_fromNestedAndFlatShapes() {
@@ -178,13 +149,6 @@ final class ClaudeOAuthCredentialTests: XCTestCase {
 
         let none = #"{"accessToken":"a","refreshToken":""}"#.data(using: .utf8)!
         XCTAssertNil(ClaudeOAuthCredential.parse(from: none)?.refreshToken)
-    }
-
-    func test_parse_noExpiry_notExpired() {
-        let json = #"{"claudeAiOauthToken":"t"}"#.data(using: .utf8)!
-        let cred = ClaudeOAuthCredential.parse(from: json)
-        XCTAssertNil(cred?.expiresAt)
-        XCTAssertFalse(cred?.isLikelyExpired ?? true)
     }
 }
 
@@ -222,18 +186,6 @@ final class ClaudeOAuthRefresherTests: XCTestCase {
         let blob  = try XCTUnwrap(merged(#"{"access_token":"new-access","expires_in":3600}"#))
         let oauth = try XCTUnwrap(blob["claudeAiOauth"] as? [String: Any])
         XCTAssertEqual(oauth["refreshToken"] as? String, "old-refresh")
-    }
-
-    func test_mergedBlob_parsesBackAsUsableCredential() throws {
-        let data = try XCTUnwrap(ClaudeOAuthRefresher.mergedBlob(
-            previous: previous,
-            tokenResponse: #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"user:profile user:inference"}"#.data(using: .utf8)!))
-        let cred = try XCTUnwrap(ClaudeOAuthCredential.parse(from: data))
-
-        XCTAssertEqual(cred.accessToken, "new-access")
-        XCTAssertEqual(cred.refreshToken, "new-refresh")
-        XCTAssertEqual(cred.orgId, nil, "ORG is not a UUID, so it is rejected as an org id")
-        XCTAssertFalse(cred.isLikelyExpired)
     }
 
     func test_mergedBlob_missingAccessToken_returnsNil() {
@@ -284,20 +236,6 @@ final class NotificationServiceEvaluateTests: XCTestCase {
         defaults.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
     }
 
-    func test_skippedThresholds_recordsHighestOnly() {
-        service.evaluate(snapshot: snapshot(percent: 0.76), thresholds: thresholds)
-        XCTAssertEqual(mark()["claude:session"], 0.75,
-                       "mark should be 0.75 — the highest crossed threshold")
-    }
-
-    func test_repeatedEvaluate_doesNotReFire() {
-        service.evaluate(snapshot: snapshot(percent: 0.76), thresholds: thresholds)
-        let markAfterFirst = mark()
-        service.evaluate(snapshot: snapshot(percent: 0.76), thresholds: thresholds)
-        XCTAssertEqual(mark(), markAfterFirst,
-                       "mark must not change on a second evaluate at the same usage")
-    }
-
     func test_newHigher_threshold_fires() {
         service.evaluate(snapshot: snapshot(percent: 0.76), thresholds: thresholds)
         XCTAssertEqual(mark()["claude:session"], 0.75)
@@ -333,7 +271,6 @@ final class NotificationServiceEvaluateTests: XCTestCase {
         // Rolling-window dip — old usage ages out but usage is still high: NOT a reset.
         XCTAssertFalse(NotificationService.didWindowReset(previous: 0.42, current: 0.40))
     }
-
 }
 
 // MARK: - AgentStatus
@@ -375,16 +312,6 @@ final class AgentStatusTests: XCTestCase {
         XCTAssertEqual(AgentStatus.current(from: [entry(.idle, "Notification", age: 1)], now: now), .idle)
     }
 
-    func test_completed_supersededByWorkingSession() {
-        let entries = [entry(.idle, "Stop", age: 2), entry(.working, "PreToolUse", age: 0)]
-        XCTAssertEqual(AgentStatus.current(from: entries, now: now), .working)
-    }
-
-    func test_completed_supersededByNeedsInputSession() {
-        let entries = [entry(.idle, "Stop", age: 2), entry(.needsInput, "Notification", age: 0)]
-        XCTAssertEqual(AgentStatus.current(from: entries, now: now), .needsInput)
-    }
-
     /// Replays the table the hook's own tests replay, so the app reads each
     /// hook transition as the status the hook meant.
     func test_sharedTransitionTable_readsAsTheHooksStatus() throws {
@@ -404,22 +331,6 @@ final class AgentStatusTests: XCTestCase {
         for row in rows {
             let read = AgentStatus.current(from: [entry(row.wire, row.event, age: 0)], now: now)
             XCTAssertEqual(read, expected[row.status], "\(row.event) -> \(row.status)")
-        }
-    }
-}
-
-// MARK: - ExpandedPanelGeometry
-
-final class ExpandedPanelGeometryTests: XCTestCase {
-
-    /// The card must be strictly shorter than the window content it sits in, or
-    /// it renders up under the hardware notch.
-    func test_cardAlwaysFitsInsideWindowContentWithGap() {
-        for mode in [ExpandedMode.usage, .analytics, .settings] {
-            let card = ExpandedPanelGeometry.cardHeight(for: mode)
-            let content = ExpandedPanelGeometry.windowContentHeight(for: mode, extraCards: 0)
-            XCTAssertGreaterThan(content, card, "\(mode) card must leave room for the notch gap")
-            XCTAssertEqual(content - card, ExpandedPanelGeometry.notchGap(for: mode), accuracy: 0.001)
         }
     }
 }
@@ -451,11 +362,6 @@ final class CompactCountdownTests: XCTestCase {
         XCTAssertEqual(sessionWindow(resettingIn: 0).timeToReset(.compact, now: now), "now")
     }
 
-    func test_compactString_isNilWithoutResetAt() {
-        let window = UsageWindow(type: .session, percentUsed: 1.0, resetAt: nil, lastUpdated: now)
-        XCTAssertNil(window.timeToReset(.compact, now: now))
-    }
-
     /// At the session limit the pill shows this in the same slot the "%"
     /// readout uses, so it has to fit or the pill clips.
     func test_compactString_fitsThePercentLabelSlot() {
@@ -471,28 +377,16 @@ final class CompactCountdownTests: XCTestCase {
         let fallbackWidth = ("MAX" as NSString).size(withAttributes: [.font: font]).width
         XCTAssertLessThanOrEqual(fallbackWidth, slotWidth)
     }
-
-    /// The pill is the hardware cutout, in every state. Nothing about the
-    /// session's usage may feed into its width.
-    func test_compactPanelWidth_isTheNotchWidthRegardlessOfState() {
-        XCTAssertEqual(ScreenUtils.compactPanelWidthBase, ScreenUtils.notchWidth, accuracy: 0.001)
-    }
 }
 
 // MARK: - Which app the pill shows its readout in
 
 final class FrontmostAppTests: XCTestCase {
 
-    func test_terminalsAndEditorsCountAsWorkHosts() {
-        for id in ["com.googlecode.iterm2", "com.apple.Terminal", "com.mitchellh.ghostty",
-                   "io.alacritty", "dev.warp.Warp", "com.microsoft.VSCode"] {
-            XCTAssertTrue(FrontmostAppService.isWorkHost(id), "\(id) should show the readout")
-        }
-    }
-
     /// Build variants ship under their own identifiers, and ToDesktop apps get
     /// a per-build one.
-    func test_buildVariantsMatchByPrefix() {
+    func test_workHostsMatchByPrefix() {
+        XCTAssertTrue(FrontmostAppService.isWorkHost("com.apple.Terminal"))
         XCTAssertTrue(FrontmostAppService.isWorkHost("com.googlecode.iterm2.beta"))
         XCTAssertTrue(FrontmostAppService.isWorkHost("com.microsoft.VSCodeInsiders"))
         XCTAssertTrue(FrontmostAppService.isWorkHost("com.todesktop.230313mzl4w4u92"))

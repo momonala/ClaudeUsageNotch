@@ -1,14 +1,10 @@
 import Foundation
 
-/// Constants for talking to claude.ai's internal usage endpoints.
+/// The endpoints Claude Code itself uses to read plan usage and refresh its token.
 ///
 /// These endpoints are NOT public API. They may change without notice.
-/// All headers below mirror what the official `claude.ai` web app sends.
 enum ClaudeEndpoint {
-    static let bootstrap   = URL(string: "https://claude.ai/api/bootstrap")!
-
-    /// Usage for an OAuth token (`sk-ant-oat…`), in the same shape as the
-    /// claude.ai endpoint below.
+    /// Usage for an OAuth token (`sk-ant-oat…`).
     static let oauthUsage  = URL(string: "https://api.anthropic.com/api/oauth/usage")!
 
     /// The `refresh_token` grant. Endpoint and client id both come from the Claude
@@ -26,36 +22,4 @@ enum ClaudeEndpoint {
             "User-Agent":     "claude-code/2.1.69"
         ]
     }
-
-    static func usage(orgId: String) -> URL {
-        // URLComponents percent-encodes the path, so orgId can't escape its
-        // segment.
-        var c = URLComponents()
-        c.scheme = "https"
-        c.host   = "claude.ai"
-        c.path   = "/api/organizations/\(orgId)/usage"
-        guard let url = c.url else {
-            preconditionFailure("orgId produced an unparseable URL — validate before calling usage(orgId:)")
-        }
-        return url
-    }
-
-    /// Headers the official site sends. We replicate them to avoid being
-    /// detected as a bot and getting served HTML instead of JSON.
-    static func headers(cookie: String) -> [String: String] {
-        var h = claudeAIBrowserHeaders
-        h["Cookie"]  = cookie
-        h["Accept"]  = "*/*"
-        return h
-    }
-
-    // MARK: - Private
-
-    private static let claudeAIBrowserHeaders: [String: String] = [
-        "Content-Type": "application/json",
-        "Origin":       "https://claude.ai",
-        "Referer":      "https://claude.ai",
-        "User-Agent":   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
-                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    ]
 }
