@@ -6,6 +6,7 @@ import Charts
 /// Session and weekly windows: tokens or quota percentage over time, with resets and the expected pace.
 struct QuotaChart: View {
     let series: QuotaSeries
+    let baseline: [AnalyticsData.WindowBaseline]
     let window: UsageWindow?
     let showsQuota: Bool
     let axis: TimeAxis
@@ -14,6 +15,10 @@ struct QuotaChart: View {
         let expected = window?.expectedProgress()
         let isOverPace = expected.map { (window?.effectivePercentUsed() ?? 0) > $0 } ?? false
         Chart {
+            ForEach(baseline) { point in
+                BaselineLine(x: .value("Time", point.timestamp),
+                             y: .value("Usage", showsQuota ? point.percentUsed * 100 : point.tokens))
+            }
             ForEach(series.buckets) { bucket in
                 AreaLine(x: .value("Time", bucket.id),
                          y: .value("Usage", showsQuota ? bucket.quotaPct : Double(bucket.tokens)))
@@ -53,6 +58,7 @@ struct HourlyActivityChart: View {
 
     var body: some View {
         Chart(values) { hour in
+            BaselineLine(x: .value("Hour", hour.hour), y: .value("Requests", hour.baseline))
             AreaLine(x: .value("Hour", hour.hour), y: .value("Requests", hour.value))
         }
         .chartXScale(domain: 0...23)
@@ -76,6 +82,7 @@ struct PeriodChart: View {
 
     var body: some View {
         Chart(values) { value in
+            BaselineLine(x: .value("Time", value.date, unit: period.slot), y: .value("Value", value.baseline))
             AreaLine(x: .value("Time", value.date, unit: period.slot), y: .value("Value", value.value))
         }
         .chartXAxis { TimeAxis.for(period).marks }
@@ -99,10 +106,23 @@ private struct AreaLine<X: Plottable>: ChartContent {
         AreaMark(x: x, y: y)
             .foregroundStyle(Self.fill)
             .interpolationMethod(interpolation)
-        LineMark(x: x, y: y)
+        LineMark(x: x, y: y, series: .value("Line", "actual"))
             .foregroundStyle(Theme.accentWarm)
             .lineStyle(StrokeStyle(lineWidth: 1.5))
             .interpolationMethod(interpolation)
+    }
+}
+
+/// Normal usage, drawn faintly behind the actual line.
+private struct BaselineLine<X: Plottable>: ChartContent {
+    let x: PlottableValue<X>
+    let y: PlottableValue<Double>
+
+    var body: some ChartContent {
+        LineMark(x: x, y: y, series: .value("Line", "baseline"))
+            .foregroundStyle(Color.white.opacity(0.45))
+            .lineStyle(StrokeStyle(lineWidth: 1.25))
+            .interpolationMethod(.monotone)
     }
 }
 

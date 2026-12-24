@@ -583,6 +583,9 @@ charges a flat price, so they measure how much you get from it, not what you pay
 the server's `src/pricing.py`; a model missing from it is named in the panel's footer and counts as $0.
 "Projected" in the weekly header is the percentage at reset if the pace so far holds.
 
+The faint grey line behind each chart is your normal usage: the average for the same hour or weekday
+over the last 28 full days (for All, the average month, without the first and current ones). Usage credits don't have one.
+
 ---
 
 ## Note

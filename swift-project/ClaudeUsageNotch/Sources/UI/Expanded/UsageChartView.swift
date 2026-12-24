@@ -117,6 +117,7 @@ struct UsageChartView: View {
             VStack(spacing: 10) {
                 section("SESSION · 5H", window: session, height: 108) {
                     QuotaChart(series: QuotaSeries(tokens: data.sessionBuckets, readings: data.sessionQuotaHistory),
+                               baseline: data.sessionBaseline,
                                window: session, showsQuota: showsQuota,
                                axis: TimeAxis(unit: .hour, every: 3, format: TimeAxis.hourOfDay))
                 }
@@ -125,6 +126,7 @@ struct UsageChartView: View {
                         detail: weekly?.projectedPercentAtReset().map { "projected \(Int(($0 * 100).rounded()))%" },
                         height: 108) {
                     QuotaChart(series: QuotaSeries(tokens: data.weeklyBuckets, readings: data.weeklyQuotaHistory),
+                               baseline: data.weeklyBaseline,
                                window: weekly, showsQuota: showsQuota,
                                axis: TimeAxis(unit: .day, format: .dateTime.weekday(.abbreviated)))
                 }

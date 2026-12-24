@@ -95,15 +95,16 @@ final class QuotaSeriesTests: XCTestCase {
 final class AnalyticsDecodingTests: XCTestCase {
     func test_decodesTheServersFieldNames() throws {
         let item = #"{"label": "Opus 5.6", "tokens": 5, "cost": 1.5, "fraction": 0.5}"#
-        let point = #"{"date": "2026-06-10T22:00:00.000Z", "value": 2}"#
+        let point = #"{"date": "2026-06-10T22:00:00.000Z", "value": 2, "baseline": 1}"#
         let reading = #"{"timestamp": "2026-06-11T12:00:00.000Z", "percent_used": 0.4, "resets_at": null}"#
         let bucket = #"{"timestamp": "2026-06-11T12:00:00.000Z", "tokens": 7}"#
         let json = """
         {"costs": {"session": 1, "today": 2, "week": 3, "month": 4, "lifetime": 5},
          "daily_average": {"cost": 6, "sessions": 7}, "unpriced_models": ["x"], "cache_hit_rate": 0.9,
          "token_types": [\(item)], "models": [\(item)], "projects": [], "skills": [],
-         "cost_series": [\(point)], "session_series": [\(point)], "hourly_activity": [{"hour": 3, "value": 1.5}],
-         "session_buckets": [\(bucket)], "weekly_buckets": [], "session_quota_history": [\(reading)],
+         "cost_series": [\(point)], "session_series": [\(point)], "hourly_activity": [{"hour": 3, "value": 1.5, "baseline": 1}],
+         "session_buckets": [\(bucket)], "weekly_buckets": [],
+         "session_baseline": [{"timestamp": "2026-06-11T12:00:00.000Z", "percent_used": 0.2, "tokens": 1.5}], "weekly_baseline": [], "session_quota_history": [\(reading)],
          "weekly_quota_history": [], "credit_quota_history": []}
         """
         let data = try SyncServer.decoder.decode(AnalyticsData.self, from: Data(json.utf8))
@@ -112,6 +113,7 @@ final class AnalyticsDecodingTests: XCTestCase {
         XCTAssertEqual(data.models.first?.label, "Opus 5.6")
         XCTAssertEqual(data.sessionBuckets.first?.timestamp, noon)
         XCTAssertEqual(data.sessionQuotaHistory.first?.percentUsed, 0.4)
+        XCTAssertEqual(data.sessionBaseline.first?.percentUsed, 0.2)
         XCTAssertNil(data.sessionQuotaHistory.first?.resetsAt)
     }
 }

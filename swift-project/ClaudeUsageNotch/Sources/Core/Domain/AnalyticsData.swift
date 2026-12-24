@@ -26,20 +26,30 @@ struct AnalyticsData: Decodable {
     }
 
     struct DatedValue: Decodable, Identifiable {
-        let date:  Date
-        let value: Double
+        let date:     Date
+        let value:    Double
+        let baseline: Double
         var id: Date { date }
     }
 
     struct HourlyValue: Decodable, Identifiable {
-        let hour:  Int
-        let value: Double
+        let hour:     Int
+        let value:    Double
+        let baseline: Double
         var id: Int { hour }
     }
 
     struct TokenBucket: Decodable {
         let timestamp: Date
         let tokens:    Int
+    }
+
+    /// Normal usage at an hour of the session or weekly chart.
+    struct WindowBaseline: Decodable, Identifiable {
+        let timestamp:   Date
+        let percentUsed: Double
+        let tokens:      Double
+        var id: Date { timestamp }
     }
 
     struct QuotaReading: Decodable {
@@ -64,6 +74,8 @@ struct AnalyticsData: Decodable {
 
     let sessionBuckets:      [TokenBucket]
     let weeklyBuckets:       [TokenBucket]
+    let sessionBaseline:     [WindowBaseline]
+    let weeklyBaseline:      [WindowBaseline]
     let sessionQuotaHistory: [QuotaReading]
     let weeklyQuotaHistory:  [QuotaReading]
     let creditQuotaHistory:  [QuotaReading]
