@@ -35,7 +35,6 @@ targets:
           - "Resources/ClaudeUsageNotch.entitlements"
     resources:
       - path: Sources/Resources/Assets.xcassets
-      - path: Sources/Resources/BrandIcons
     info:
       path: Sources/Resources/Info.plist
       properties:

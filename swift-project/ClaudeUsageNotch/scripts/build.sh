@@ -78,17 +78,13 @@ sign_bundle() {
   fi
 }
 
-# Assemble the .icns, copy brand assets, and sign. Shared by both build modes
+# Assemble the .icns and sign. Shared by both build modes
 # so a Mode B (xcodebuild) app gets the same notch-specific treatment as Mode A.
 finalize_bundle() {
   cp "$SOURCES_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME" "$APP_CONTENTS/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.claudeusagenotch.ClaudeUsageNotch" "$APP_CONTENTS/Info.plist"
   plist_set_or_add CFBundleIconFile AppIcon
-
-  if [ -f "$SOURCES_DIR/Resources/BrandIcons/brand-claude.png" ]; then
-    cp "$SOURCES_DIR/Resources/BrandIcons/brand-claude.png" "$APP_CONTENTS/Resources/"
-  fi
 
   build_icns
   sign_bundle
