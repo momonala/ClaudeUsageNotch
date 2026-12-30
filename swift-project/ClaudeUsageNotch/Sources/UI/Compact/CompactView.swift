@@ -44,7 +44,7 @@ struct CompactView: View {
     }
 
     private var extraWindows: [UsageWindow] {
-        appSettings.compactExtraWindows(for: appState.snapshot)
+        appSettings.optionalWindows(for: appState.snapshot)
     }
 
     private var strip: some View {
@@ -71,7 +71,7 @@ struct CompactView: View {
     private func barRow(window: UsageWindow?, label: String? = nil) -> some View {
         let pct = window?.effectivePercentUsed() ?? 0
         return HStack(spacing: 6) {
-            CompactProgressBar(
+            UsageProgressBar(
                 progress: pct,
                 color: (window?.effectiveStatus() ?? .unknown).color,
                 expectedProgress: window?.expectedProgress()

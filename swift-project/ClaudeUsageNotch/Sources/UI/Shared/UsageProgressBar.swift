@@ -1,6 +1,7 @@
 import SwiftUI
 
-struct CompactProgressBar: View {
+/// Quota bar with a pace tick, shared by the compact pill and the expanded cards.
+struct UsageProgressBar: View {
     var progress: Double  // 0…1
     var color: Color
     /// Elapsed-time pace through the window (0…1). Drawn as a vertical white tick.
@@ -20,12 +21,7 @@ struct CompactProgressBar: View {
                 }
             }
         }
-        .onAppear {
-            withAnimation(.spring(response: Theme.springResponse, dampingFraction: Theme.springDamping)) {
-                animatedProgress = progress
-            }
-        }
-        .onChange(of: progress) { _, newValue in
+        .onChange(of: progress, initial: true) { _, newValue in
             withAnimation(.spring(response: Theme.springResponse, dampingFraction: Theme.springDamping)) {
                 animatedProgress = newValue
             }

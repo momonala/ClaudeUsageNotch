@@ -1,8 +1,6 @@
 import Foundation
 
-/// Raw DTOs for the OAuth usage endpoint.
-///
-/// Sample response (see docs/samples/claude_usage.json):
+/// The OAuth usage endpoint's response, decoded with `.convertFromSnakeCase`:
 /// ```json
 /// {
 ///   "five_hour":         {"utilization": 42.5, "resets_at": "2026-05-18T10:00:00Z"},
@@ -22,12 +20,9 @@ struct ClaudeUsageDTO: Decodable {
     let limits:         [Limit]?
     let spend:          Spend?
 
-    enum CodingKeys: String, CodingKey {
-        case fiveHour       = "five_hour"
-        case sevenDay       = "seven_day"
-        case sevenDaySonnet = "seven_day_sonnet"
-        case limits
-        case spend          = "spend"
+    struct Window: Decodable {
+        let utilization: Double?
+        let resetsAt: String?
     }
 
     struct Limit: Decodable {
@@ -36,27 +31,12 @@ struct ClaudeUsageDTO: Decodable {
         let resetsAt: String?
         let scope: Scope?
 
-        enum CodingKeys: String, CodingKey {
-            case kind, percent, scope
-            case resetsAt = "resets_at"
-        }
-
         struct Scope: Decodable {
             let model: Model?
-            struct Model: Decodable {
-                let displayName: String?
-                enum CodingKeys: String, CodingKey { case displayName = "display_name" }
-            }
         }
-    }
 
-    struct Window: Decodable {
-        let utilization: Double?
-        let resetsAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case utilization
-            case resetsAt = "resets_at"
+        struct Model: Decodable {
+            let displayName: String?
         }
     }
 
@@ -68,91 +48,63 @@ struct ClaudeUsageDTO: Decodable {
         let percent: Double?
         let enabled: Bool?
 
-        enum CodingKeys: String, CodingKey {
-            case used, limit, percent, enabled
-        }
-
         struct Money: Decodable {
             let amountMinor: Int?
             let exponent: Int?
 
-            enum CodingKeys: String, CodingKey {
-                case amountMinor = "amount_minor"
-                case exponent
-            }
-
             /// Minor units (cents) converted to a decimal dollar amount.
             var dollars: Double? {
-                guard let amountMinor else { return nil }
-                let places = exponent ?? 2
-                return Double(amountMinor) / pow(10.0, Double(places))
+                amountMinor.map { Double($0) / pow(10.0, Double(exponent ?? 2)) }
             }
         }
     }
 }
 
-/// Map raw DTOs to the unified domain types.
+/// Maps the endpoint's response to the unified domain types.
 enum ClaudeUsageMapper {
-    static func snapshot(from dto: ClaudeUsageDTO, capturedAt: Date = Date()) throws -> ServiceUsageSnapshot {
-        guard let fiveHour = dto.fiveHour, let utilization = fiveHour.utilization else {
+    static func snapshot(fromJSON data: Data, capturedAt: Date = Date()) throws -> ServiceUsageSnapshot {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let dto: ClaudeUsageDTO
+        do {
+            dto = try decoder.decode(ClaudeUsageDTO.self, from: data)
+        } catch {
+            throw ProviderError.decoding(error.localizedDescription)
+        }
+        guard let session = dto.fiveHour, let sessionPercent = session.utilization else {
             throw ProviderError.decoding("missing five_hour.utilization")
         }
-        let session = UsageWindow(
-            type: .session,
-            percentUsed: utilization / 100.0,
-            resetAt: parseISO8601(fiveHour.resetsAt),
-            lastUpdated: capturedAt
-        )
-
-        let weekly: UsageWindow? = dto.sevenDay.map {
-            UsageWindow(
-                type: .weekly,
-                percentUsed: ($0.utilization ?? 0) / 100.0,
-                resetAt: parseISO8601($0.resetsAt),
-                lastUpdated: capturedAt
-            )
-        }
-
-        let weeklySonnet: UsageWindow? = dto.sevenDaySonnet.map {
-            UsageWindow(
-                type: .weeklyModel,
-                percentUsed: ($0.utilization ?? 0) / 100.0,
-                resetAt: parseISO8601($0.resetsAt),
-                lastUpdated: capturedAt
-            )
-        }
-
-        let weeklyFable: UsageWindow? = dto.limits?
-            .first { $0.kind == "weekly_scoped" && $0.scope?.model?.displayName == "Fable" }
-            .map {
-                UsageWindow(
-                    type: .weeklyFable,
-                    percentUsed: ($0.percent ?? 0) / 100.0,
-                    resetAt: parseISO8601($0.resetsAt),
-                    lastUpdated: capturedAt
-                )
-            }
-
-        let credit: UsageWindow? = {
-            guard let spend = dto.spend, spend.enabled == true,
-                  let used = spend.used?.dollars, let limit = spend.limit?.dollars else { return nil }
-            return UsageWindow(
-                type: .monthly,
-                percentUsed: (spend.percent ?? 0) / 100.0,
-                usedAmount: used,
-                limitAmount: limit,
-                resetAt: startOfNextMonth(after: capturedAt),
-                lastUpdated: capturedAt
-            )
-        }()
+        let fable = dto.limits?.first { $0.kind == "weekly_scoped" && $0.scope?.model?.displayName == "Fable" }
 
         return ServiceUsageSnapshot(
-            sessionWindow: session,
-            weeklyWindow: weekly,
-            weeklySonnetWindow: weeklySonnet,
-            weeklyFableWindow: weeklyFable,
-            creditWindow: credit,
+            sessionWindow: window(.session, percent: sessionPercent, resetsAt: session.resetsAt),
+            weeklyWindow: dto.sevenDay.map {
+                window(.weekly, percent: $0.utilization, resetsAt: $0.resetsAt)
+            },
+            weeklySonnetWindow: dto.sevenDaySonnet.map {
+                window(.weeklyModel, percent: $0.utilization, resetsAt: $0.resetsAt)
+            },
+            weeklyFableWindow: fable.map {
+                window(.weeklyFable, percent: $0.percent, resetsAt: $0.resetsAt)
+            },
+            creditWindow: dto.spend.flatMap { creditWindow($0, capturedAt: capturedAt) },
             capturedAt: capturedAt
+        )
+    }
+
+    private static func window(_ type: UsageWindowType, percent: Double?, resetsAt: String?) -> UsageWindow {
+        UsageWindow(type: type, percentUsed: (percent ?? 0) / 100.0, resetAt: parseISO8601(resetsAt))
+    }
+
+    private static func creditWindow(_ spend: ClaudeUsageDTO.Spend, capturedAt: Date) -> UsageWindow? {
+        guard spend.enabled == true,
+              let used = spend.used?.dollars, let limit = spend.limit?.dollars else { return nil }
+        return UsageWindow(
+            type: .monthly,
+            percentUsed: (spend.percent ?? 0) / 100.0,
+            usedAmount: used,
+            limitAmount: limit,
+            resetAt: startOfNextMonth(after: capturedAt)
         )
     }
 
@@ -163,5 +115,4 @@ enum ClaudeUsageMapper {
         guard let startOfMonth = cal.date(from: cal.dateComponents([.year, .month], from: date)) else { return nil }
         return cal.date(byAdding: .month, value: 1, to: startOfMonth)
     }
-
 }

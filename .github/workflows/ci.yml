@@ -31,8 +31,12 @@ jobs:
     - name: Install dependencies
       run: uv sync
 
+    - name: Run hook tests
+      working-directory: agent-status-hook
+      run: python3 -m unittest discover
+
     - name: Run tests
-      run: uv run --with pytest --with pytest-cov pytest
+      run: uv run pytest
 
     - name: Check formatting
       run: uvx ruff format --check .

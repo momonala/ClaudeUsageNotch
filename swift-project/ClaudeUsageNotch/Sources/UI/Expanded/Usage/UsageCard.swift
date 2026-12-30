@@ -27,7 +27,7 @@ struct UsageCard: View {
                         ResetHeaderLabel(window: window)
                     }
                 }
-                CompactProgressBar(progress: pct, color: color, expectedProgress: window?.expectedProgress())
+                UsageProgressBar(progress: pct, color: color, expectedProgress: window?.expectedProgress())
                     .frame(height: Theme.barHeightExpanded)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

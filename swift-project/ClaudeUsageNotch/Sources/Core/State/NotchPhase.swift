@@ -2,7 +2,7 @@ import Foundation
 
 /// Whether the notch panel is collapsed, hover-expanded or pinned open, and
 /// where the pointer was at the last hover poll.
-public enum NotchPhase: Hashable {
+enum NotchPhase: Hashable {
     case collapsed
     /// Collapsed by a click or Escape with the pointer still over the cutout.
     /// It must leave before hovering can expand the panel again.
@@ -10,7 +10,7 @@ public enum NotchPhase: Hashable {
     case hoverExpanded
     case pinned(pointerInside: Bool)
 
-    public enum Event: Hashable {
+    enum Event: Hashable {
         case pointer(inside: Bool)
         case tapped
         case escapePressed
@@ -18,14 +18,14 @@ public enum NotchPhase: Hashable {
         case pinRequested
     }
 
-    public var isExpanded: Bool {
+    var isExpanded: Bool {
         switch self {
         case .collapsed, .collapsedUnderPointer: return false
         case .hoverExpanded, .pinned:            return true
         }
     }
 
-    public var isPinned: Bool {
+    var isPinned: Bool {
         if case .pinned = self { return true }
         return false
     }
@@ -43,7 +43,7 @@ public enum NotchPhase: Hashable {
         pointerInside ? .collapsedUnderPointer : .collapsed
     }
 
-    public mutating func reduce(_ event: Event) {
+    mutating func reduce(_ event: Event) {
         switch (self, event) {
         case (.collapsed, .pointer(inside: true)):
             self = .hoverExpanded

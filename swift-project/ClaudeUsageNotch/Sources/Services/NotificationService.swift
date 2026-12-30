@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 
 /// Poll-driven usage notifications. On each snapshot, every quota window's
 /// usage is compared to the previous poll:
@@ -12,82 +11,69 @@ import AppKit
 /// Deduplication deliberately ignores `resets_at` — Claude shifts that
 /// timestamp on every API call.
 @MainActor
-public final class NotificationService {
-    public static let shared = NotificationService()
+final class NotificationService {
+    static let shared = NotificationService()
+
+    private static let markKey = "com.claudeusagenotch.NotificationService.highWaterMark"
+    private static let lastPercentKey = "com.claudeusagenotch.NotificationService.lastPercent"
 
     /// Injected so tests can run against a throwaway suite: the app bundle is
     /// its own test host, so `.standard` in a test process is the live app's
     /// preferences.
     private let defaults: UserDefaults
 
+    // "claude:session" → highest threshold already notified (0.0 = none)
+    private var mark: [String: Double]
+    // "claude:session" → usage percent on the previous poll
+    private var lastPercent: [String: Double]
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        loadMark()
-        loadLastPercent()
+        mark = defaults.dictionary(forKey: Self.markKey) as? [String: Double] ?? [:]
+        lastPercent = defaults.dictionary(forKey: Self.lastPercentKey) as? [String: Double] ?? [:]
     }
-
-    private let defaultsKey = "com.claudeusagenotch.NotificationService.highWaterMark"
-    private let lastPercentKey = "com.claudeusagenotch.NotificationService.lastPercent"
-
-    // "claude:session" → highest threshold already notified (0.0 = none)
-    private var mark: [String: Double] = [:]
-    // "claude:session" → usage percent on the previous poll
-    private var lastPercent: [String: Double] = [:]
 
     // MARK: - Public API
 
-    public func evaluate(snapshot: ServiceUsageSnapshot, thresholds: [Double]) {
-        let sorted = thresholds.sorted()
-        var markDirty = false
-        var lastPercentDirty = false
-
+    func evaluate(snapshot: ServiceUsageSnapshot, thresholds: [Double]) {
         for window in snapshot.allWindows {
             let label = Self.windowLabel(window.type)
             let key = "claude:\(label)"
             let usage = window.percentUsed
-            let previous = lastPercent[key] ?? 0
 
-            if Self.didWindowReset(previous: previous, current: usage) {
+            if Self.didWindowReset(previous: lastPercent[key] ?? 0, current: usage) {
                 mark[key] = 0
-                markDirty = true
-                fire(
+                send(
                     title: "Claude \(label) reset",
                     body: "\(label.capitalized) window reset — now at \(Int(usage * 100))%."
                 )
-            } else if !sorted.isEmpty, usage > 0 {
-                let currentMark = mark[key] ?? 0
-                if let highest = sorted.last(where: { usage >= $0 }), highest > currentMark {
-                    mark[key] = highest
-                    markDirty = true
-                    let title = highest >= 1.0
-                        ? "Claude \(label) limit reached"
-                        : "Claude \(label) \(Int(highest * 100))% used"
-                    fire(title: title, body: usageBody(window: window, label: label))
-                }
+            } else if let crossed = thresholds.filter({ usage >= $0 }).max(), crossed > mark[key] ?? 0 {
+                mark[key] = crossed
+                let title = crossed >= 1.0
+                    ? "Claude \(label) limit reached"
+                    : "Claude \(label) \(Int(crossed * 100))% used"
+                send(title: title, body: Self.usageBody(window: window, label: label))
             }
-
-            if previous != usage {
-                lastPercent[key] = usage
-                lastPercentDirty = true
-            }
+            lastPercent[key] = usage
         }
-
-        if markDirty { saveMark() }
-        if lastPercentDirty { saveLastPercent() }
+        defaults.set(mark, forKey: Self.markKey)
+        defaults.set(lastPercent, forKey: Self.lastPercentKey)
     }
+
+    func send(title: String, body: String) {
+        NotificationBannerController.shared.show(title: title, body: body)
+    }
+
+    func sendTest() {
+        send(title: "ClaudeUsageNotch", body: "Notifications are working.")
+    }
+
+    // MARK: - Rules and wording
 
     /// True when usage dropped to near-zero — an actual reset, not a rolling
     /// window dipping as old usage ages out.
     static func didWindowReset(previous: Double, current: Double) -> Bool {
         current < previous - 0.001 && current < 0.10
-    }
-
-    public func send(title: String, body: String) {
-        fire(title: title, body: body)
-    }
-
-    public func sendTest() {
-        fire(title: "ClaudeUsageNotch", body: "Notifications are working.")
     }
 
     private static func windowLabel(_ type: UsageWindowType) -> String {
@@ -100,27 +86,7 @@ public final class NotificationService {
         }
     }
 
-    // MARK: - Persistence
-
-    private func saveMark() {
-        defaults.set(mark, forKey: defaultsKey)
-    }
-
-    private func loadMark() {
-        mark = defaults.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
-    }
-
-    private func saveLastPercent() {
-        defaults.set(lastPercent, forKey: lastPercentKey)
-    }
-
-    private func loadLastPercent() {
-        lastPercent = defaults.dictionary(forKey: lastPercentKey) as? [String: Double] ?? [:]
-    }
-
-    // MARK: - Delivery
-
-    private func usageBody(window: UsageWindow, label: String) -> String {
+    private static func usageBody(window: UsageWindow, label: String) -> String {
         if window.isAtLimit {
             // The session window running out doesn't stop work: Claude Code
             // falls through to the usage-credit pool.
@@ -134,9 +100,5 @@ public final class NotificationService {
             return "\(pct)% of \(label) limit. \(reset)."
         }
         return "\(pct)% of your \(label) limit used."
-    }
-
-    private func fire(title: String, body: String) {
-        NotificationBannerController.shared.show(title: title, body: body)
     }
 }

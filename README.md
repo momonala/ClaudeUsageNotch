@@ -163,70 +163,72 @@ python3 -m unittest discover -s agent-status-hook
 ```
 Sources/
 ├── App/
-│   ├── ClaudeUsageNotchApp.swift  @main SwiftUI entry point
-│   └── AppDelegate.swift          Wires AppState, NotchWindowController, UsageCoordinator
+│   ├── ClaudeUsageNotchApp.swift  @main entry point
+│   └── AppDelegate.swift          Creates the long-lived objects; onboarding window, launch at login
 │
 ├── Core/
 │   ├── Domain/
 │   │   ├── ServiceUsageSnapshot.swift  One poll's session / weekly / sonnet / fable / credit windows
-│   │   ├── UsageRecord.swift      Token-level record parsed from JSONL history
 │   │   ├── UsageWindow.swift      One quota window: pace, status, reset helpers
-│   │   ├── Timestamps.swift       The two ISO8601 shapes every wire format here uses
-│   │   ├── Status.swift           UsageStatus, ProviderError
+│   │   ├── UsageRecord.swift      Token-level record parsed from JSONL history
+│   │   ├── QuotaSnapshotPayload.swift  Payload POSTed to the sync server's quota_snapshots table
 │   │   ├── AnalyticsData.swift    The sync server's analytics response
 │   │   ├── AnalyticsPeriod.swift  1D / 7D / 30D / All
-│   │   ├── QuotaSnapshotPayload.swift  Payload POSTed to the sync server's quota_snapshots table
-│   │   └── AgentStatus.swift      Aggregated local Claude Code session status (idle/completed/working/needsInput)
+│   │   ├── AgentStatus.swift      Aggregated local Claude Code session status (idle/completed/working/needsInput)
+│   │   ├── ServiceIncident.swift  What Claude's status page reports
+│   │   ├── ProviderError.swift    Why a usage fetch failed
+│   │   └── Timestamps.swift       The two ISO8601 shapes every wire format here uses
 │   └── State/
-│       ├── AppState.swift         Runtime state; snapshots, notch state, incidents
-│       │                          Also defines ExpandedMode (.usage | .analytics | .settings)
-│       ├── AppSettings.swift      Persisted prefs: poll interval, thresholds, notifications
+│       ├── AppState.swift         Runtime state: snapshot, notch phase, incident, ExpandedMode
+│       ├── AppSettings.swift      Persisted preferences
 │       ├── ConnectionState.swift  Credentials + last sync, one reduce(event)
 │       └── NotchPhase.swift       collapsed / hoverExpanded / pinned, one reduce(event)
 │
-├── Providers/
-│   └── Claude/
-│       ├── ClaudeProvider.swift   Fetches plan usage with the CLI's OAuth token
-│       ├── ClaudeOAuthCredential.swift  CLI token: file → Keychain, read-only
-│       ├── ClaudeEndpoint.swift
-│       └── ClaudeUsageDTO.swift
+├── Providers/Claude/
+│   ├── ClaudeProvider.swift       Fetches plan usage with the CLI's OAuth token
+│   ├── ClaudeOAuthCredential.swift  CLI token: file → Keychain, read-only
+│   ├── ClaudeEndpoint.swift       URL and headers
+│   └── ClaudeUsageDTO.swift       The response, and its mapping to ServiceUsageSnapshot
 │
 ├── Services/
+│   ├── UsageCoordinator.swift     Connects the services below to AppState; start here to trace data
 │   ├── UsageService.swift         Polling loop + exponential backoff
-│   ├── UsageCoordinator.swift     UsageService → AppState → NotificationService
-│   ├── NotificationService.swift  In-app banners at configurable thresholds
+│   ├── NotificationService.swift  When to notify, and the wording
+│   ├── IncidentMonitor.swift      Polls Claude's status page
+│   ├── FrontmostAppService.swift  Whether a Claude Code host app is in front
+│   ├── AgentStatusService.swift   Polls the agent-status-hook status file
 │   ├── LocalHistoryReader.swift   Reads ~/.claude/projects/**/*.jsonl; feeds the sync push
-│   ├── SyncServer.swift           HTTP client for the sync server: analytics GET, record and quota POSTs
 │   ├── HistorySyncService.swift   Timer-driven push of local records to the sync server
-│   ├── QuotaSyncService.swift     Pushes each polled session/weekly % to the sync server (ground truth for the chart)
-│   ├── IncidentMonitor.swift      Polls Anthropic status page
-│   └── AgentStatusService.swift   Polls the agent-status-hook status file
+│   ├── QuotaSyncService.swift     Pushes each polled quota % to the sync server (ground truth for the chart)
+│   └── SyncServer.swift           HTTP client for the sync server: analytics GET, record and quota POSTs
 │
 ├── Platform/
-│   ├── KeychainReader.swift     Keychain reads via /usr/bin/security
-│   └── ScreenUtils.swift          Notch screen detection, panel positioning, dynamic compact width
+│   ├── KeychainReader.swift       Keychain reads via /usr/bin/security
+│   └── ScreenUtils.swift          Notch screen detection, panel positioning, cutout width
 │
 └── UI/
-    ├── NotchWindowController.swift  Borderless NSPanel; hover timer; width animation
-    ├── NotificationBanner.swift
-    ├── Compact/
-    │   ├── CompactView.swift        Session/weekly/fable/credit bars; countdown at session limit
-    │   ├── CompactProgressBar.swift Pace marker tick
-    │   ├── StatusBubble.swift       Inline outage / sync pill
-    │   └── AgentStatusGlow.swift    Perimeter pulse for agent status (compact-idle only)
-    ├── Expanded/
-    │   ├── ExpandedPanelView.swift  Switches on ExpandedMode
+    ├── Notch/                     The window
+    │   ├── NotchWindowController.swift  Panel, hover polling, size animation
+    │   ├── KeyablePanel.swift     Lets the settings text field take keystrokes
+    │   └── RootNotchView.swift    Compact or expanded, and the right-click menu
+    ├── Compact/                   Collapsed pill
+    │   ├── CompactView.swift      Session/weekly/fable/credit bars; countdown at session limit
+    │   ├── AgentStatusGlow.swift  Perimeter ring for agent status
+    │   └── PerimeterAnimation.swift  The ring's moving parts, in Core Animation
+    ├── Expanded/                  Hovered or pinned panel, one folder per ExpandedMode
+    │   ├── ExpandedPanelView.swift  Card, header, and the current mode's pane
     │   ├── ExpandedPanelGeometry.swift  Panel width/height per mode; shared with NotchWindowController
-    │   ├── HeaderRow.swift          Pin badge, mode buttons, hide, quit
-    │   ├── UsageCard.swift          One quota window: title, reset info, bar, percentage
-    │   ├── ResetHeaderLabel.swift   Countdown · reset time/date · expected usage
-    │   ├── UsageChartView.swift     Analytics view: layout and data loading
-    │   ├── AnalyticsCharts.swift    The charts, their marks and axes
-    │   ├── QuotaSeries.swift        Token buckets + polled readings → "% quota over time"
-    │   ├── AnalyticsBreakdowns.swift API value figures and the right column's breakdowns
-    │   └── InlineSettingsView.swift Grouped-form settings pane rendered inline in the notch panel
-    ├── Onboarding/OnboardingView.swift
-    └── Theme/                       Theme · NotchToggleStyles · NotchPillShape · RetroMascot
+    │   ├── HeaderRow.swift        Pin badge, mode buttons, hide, quit
+    │   ├── Usage/                 UsagePane · UsageCard · ResetHeaderLabel · StatusBubble
+    │   ├── Analytics/
+    │   │   ├── AnalyticsPane.swift  Layout and data loading
+    │   │   ├── AnalyticsCharts.swift  The charts, their marks and axes
+    │   │   ├── AnalyticsBreakdowns.swift  API value figures and the right column's breakdowns
+    │   │   └── QuotaSeries.swift  Token buckets + polled readings → "% quota over time"
+    │   └── Settings/              SettingsPane · SettingsForm · NotchToggleStyles
+    ├── Onboarding/                OnboardingView · RetroMascot
+    ├── NotificationBanner.swift   The slide-in banner NotificationService shows
+    └── Shared/                    Theme · NotchPillShape · UsageProgressBar
 ```
 
 ---
@@ -239,13 +241,13 @@ ClaudeOAuthCredential (Claude Code login)
     ▼
 UsageService (poll loop + backoff)
     │
-    ├─ snapshotPublisher ──► UsageCoordinator ──► AppState.snapshots
+    ├─ snapshotPublisher ──► UsageCoordinator ──► AppState.snapshot
     │                                         ├──► NotificationService.evaluate(...)
     │                                         └──► QuotaSyncService.push ──POST──► sync server (when apiBaseURL set)
     │
     └─ errorPublisher ────► UsageCoordinator ──► AppState.connection
                                                        │
-    IncidentMonitor ────────────────────────────────► AppState.incidents
+    IncidentMonitor ────────────────────────────────► AppState.incident
                                                        │
                                                        ▼
                                               SwiftUI views (CompactView, ExpandedPanelView, …)
@@ -254,7 +256,7 @@ UsageService (poll loop + backoff)
     │
     └─ LocalHistoryReader ──► HistorySyncService (timer) ──POST──► sync server   (when apiBaseURL set)
 
-UsageChartView (analytics mode only; not part of the poll loop)
+AnalyticsPane (analytics mode only; not part of the poll loop)
     └─ SyncServer.fetchAnalytics ──GET──► sync server   (pre-aggregated; requires apiBaseURL)
 ```
 
@@ -270,11 +272,11 @@ The analytics chart does not poll — on switching to analytics mode it fetches 
 
 | Mode | Content |
 |------|---------|
-| `.usage` | Session card + weekly card + reset countdown |
-| `.analytics` | API value and tokens by model, project and skill, plus quota, session and hourly charts (`UsageChartView`, backed by `AnalyticsData`) |
-| `.settings` | Inline settings: poll interval, notification thresholds, hide toggle |
+| `.usage` | One card per quota window, with its reset countdown |
+| `.analytics` | API value and tokens by model, project and skill, plus quota, session and hourly charts (`AnalyticsPane`, backed by `AnalyticsData`) |
+| `.settings` | Account, notifications, general and sync server settings |
 
-Mode buttons live in `HeaderRow`. Settings are no longer a separate window — they render directly in the notch panel.
+Mode buttons live in `HeaderRow`.
 
 ---
 
@@ -291,7 +293,7 @@ abutting the camera housing, so the gap *is* the cutout.
 Two corrections that used to sit on top of that number are gone, both for the
 same reason: they were tuned against one machine and wrong on the next.
 
-- A `max()` floor against `compactPanelWidthDefault` (176 pt), which overshot
+- A `max()` floor against the 176 pt fallback width, which overshot
   the cutout on any Mac whose notch is narrower than it.
 - A fixed 4 pt-per-side `notchFilletInset`, meant to pull the pill's edges in
   off the cutout's filleted corners. It left the pill 8 pt narrow on a 14" MBP,
@@ -301,8 +303,8 @@ same reason: they were tuned against one machine and wrong on the next.
 Don't expect the two auxiliary areas to be symmetric: a 14" MBP reports 665 pt
 left and 662 pt right of a physically centred cutout. That ~3 pt of layout slop
 is the accuracy ceiling here, which is the other reason not to hand-tune
-point-level corrections on top of it. `compactPanelWidthDefault` survives only
-as the fallback for screens with no cutout at all.
+point-level corrections on top of it. That fallback
+(`cutoutlessPillWidth`) survives only for screens with no cutout at all.
 
 **Panel vs. pill.** The compact *panel* is wider than the pill: it carries
 `AgentStatusGlow.outset` points of transparent margin on its sides and bottom,
@@ -388,7 +390,7 @@ reports an auth error until Claude Code next runs and writes a new one.
 
 ## State persistence
 
-`AppSettings` persists to `UserDefaults` under `claudeusagenotch.*`: poll interval, notification toggle, thresholds, sync server URL (`apiBaseURL`), and `syncIntervalSeconds`.
+`AppSettings` persists every preference to `UserDefaults` under `claudeusagenotch.*`, except launch at login, which macOS owns.
 
 `HistorySyncService` persists its `lastSyncedAt` cursor under the same prefix.
 
@@ -404,7 +406,7 @@ across your local Claude Code CLI sessions: amber pulse = a session needs your
 input, cyan pulse = a session is working, steady green = a session finished
 within the last 30 s (suppressed while any other session is working or waiting,
 so it can never mask one that needs you). It disappears the instant you hover,
-and stays off entirely when no session is active. Toggle it off in Settings ("Agent Status Pulse") without
+and stays off entirely when no session is active. Toggle it off in Settings ("Agent status glow") without
 affecting the rest of the app.
 
 This only sees **local** CLI sessions on this Mac — there's no visibility into
@@ -417,8 +419,12 @@ of black. Three looks, one weight (`ringLineWidth`, except the amber's breath):
 | State | Look |
 | --- | --- |
 | working | faint cyan ring with a comet running along it: a fifth of the perimeter, solid through the middle, fading at head and tail |
-| needs input | amber ring breathing thicker and thinner (and fading to `amberTroughOpacity` at the bottom of the breath), its inner edge pinned to the fill |
+| needs input | amber ring breathing thicker and thinner (and fading out at the bottom of the breath), its inner edge pinned to the fill |
 | just completed | flat green ring, no animation |
+
+`PerimeterAnimation` runs the comet and the breath in Core Animation, so the window
+server draws them. As SwiftUI shapes they rebuilt their paths in the app on every display
+frame, which was most of its CPU use while a session was working.
 
 Two things are less obvious than they look. The comet's fade is built from
 nested segments sharing a midpoint rather than from equal slices with
@@ -430,13 +436,6 @@ foreshortening, since the same length of path spans far less visual width once
 it wraps a 15 pt corner. Modulating length by corner proximity was tried and
 reverted: with the head at constant speed, any change in length is absorbed by
 the tail, which then lurches forward and falls back twice a lap.
-
-Both animations start from `onAppear` on **their own branch**, not on the view.
-A `repeatForever` animation only applies to views present in the transaction
-that started it, so starting both from the view's `onAppear` left whichever
-branch appeared *later* frozen at its end state — a comet parked at the corner,
-an amber ring stuck at the top of a breath it never took. Status changes while
-the glow is on screen are routine, so that was the common path.
 
 **Mechanism.** `agent-status-hook/hook.py` (stdlib-only Python) is invoked by
 Claude Code hooks and read-modify-writes a small JSON file at
@@ -462,16 +461,15 @@ event to its status and written entry, and both test suites replay it.
    existing amber, never creates one.
 2. `Stop` — a turn that just ends on a question ("Want me to also update the
    README?") produces no `Notification` at all, yet the session is every bit as
-   blocked. The `Stop` handler reads the transcript's last assistant message and
-   fires amber when its **last non-empty line ends in `?`** (markdown emphasis
-   and trailing brackets/quotes are peeled off first), or when the message
+   blocked. The `Stop` handler reads the payload's last assistant message and
+   fires amber when its **closing paragraph contains a `?`**, or when the message
    carries the literal marker `[NEEDS-ACTION]`.
 
-Only the final line is tested. A question mark earlier in a long answer is
+Only the closing paragraph is tested. A question mark earlier in a long answer is
 usually rhetorical or quoted, and matching it would leave the notch amber after
 nearly every turn. The `[NEEDS-ACTION]` marker is honoured but optional — it
 depends on a global CLAUDE.md instruction that isn't installed on every machine,
-which is exactly why the trailing-question heuristic exists.
+which is exactly why the closing-question heuristic exists.
 
 Tests live in `agent-status-hook/test_hook.py` and run under bare `python3`
 (stdlib only, matching how Claude Code invokes the hook):
@@ -509,8 +507,8 @@ stores raw records and serves them back, and aggregates them on demand for the c
 `GET /api/analytics` (the server-side aggregation that previously ran in Swift). See its
 README for the API.
 
-Sync is **off by default** and enabled by setting a base URL in the inline settings
-(e.g. `http://raspberrypi.local:5014`); an empty URL disables it entirely.
+The address in the settings pane defaults to `http://localhost:5014`. Point it at your server
+(e.g. `http://raspberrypi.local:5014`), or clear it to turn sync off.
 
 When the server sits behind Cloudflare Access (`https://claude-usage-notch-server.mnalavadi.org`),
 store an Access service token in the login Keychain once per Mac. `SyncServer` sends it
@@ -527,7 +525,7 @@ security add-generic-password -U -s com.claudeusagenotch.server-access -a client
   once every batch succeeds, so failed pushes retry next tick; the server dedupes by `request_id`,
   making retries safe. Each sync looks back 10 minutes past the cursor, because Claude Code can
   write a line after its timestamp, and skips transcripts not modified since then.
-- **Consumer** — `UsageChartView` fetches pre-aggregated analytics from
+- **Consumer** — `AnalyticsPane` fetches pre-aggregated analytics from
   `GET /api/analytics` via `SyncServer.fetchAnalytics` (8 s timeout). There is
   **no** local fallback: with no `apiBaseURL`, or an unreachable Pi, the chart shows
   nothing/an error rather than re-parsing local JSONL.

@@ -14,14 +14,16 @@ for anything that risks exposing user credentials or data.
 
 ## Threat Model
 
-ClaudeUsageNotch is a local-only macOS app. It stores a single `claude.ai` cookie in
-the macOS Keychain and makes outbound HTTPS calls to `claude.ai` and
-`status.claude.com`. It does not run a server, accept inbound traffic, or sync to
-any cloud.
+ClaudeUsageNotch is a macOS app that reads Claude Code's own OAuth token, from
+`~/.claude/.credentials.json` or the Keychain, and never stores or refreshes it. It
+calls `api.anthropic.com` and `status.anthropic.com` over HTTPS and accepts no inbound
+traffic. When a sync server address is set, it also sends that server token counts,
+model names, working directories, git branches and quota percentages, never prompts or
+responses, along with an optional Cloudflare Access token kept in the Keychain.
 
 The primary risks we care about:
 
-1. **Credential leakage**: cookies must never be written to UserDefaults,
+1. **Credential leakage**: tokens must never be written to UserDefaults,
    stdout/stderr, log files, or pasteboard history.
 2. **Schema injection**: untrusted JSON from a provider must be parsed safely
    and never `eval`'d.

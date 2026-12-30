@@ -30,30 +30,25 @@ enum ScreenUtils {
         return NSPoint(x: frame.midX - (size.width / 2), y: frame.maxY - size.height)
     }
 
-    // MARK: - Hardware notch width
+    // MARK: - Width
+
+    /// Width of the compact pill on a screen with no hardware cutout.
+    private static let cutoutlessPillWidth: CGFloat = 176
 
     /// Width of the physical notch cutout, derived from the areas macOS reports
-    /// either side of it, falling back to `compactPanelWidthDefault`.
+    /// either side of it, falling back to `cutoutlessPillWidth`. The compact pill is
+    /// exactly this wide in every state: nothing about the session's usage may widen it.
     ///
     /// Taken raw: those areas abut the camera housing, so the gap *is* the
     /// cutout width. They aren't symmetric — a 14" MBP reports 665 pt left and
     /// 662 pt right of a centred cutout, which is the accuracy ceiling here.
     static var notchWidth: CGFloat {
         guard let screen = notchScreen(), screen.safeAreaInsets.top > 0 else {
-            return compactPanelWidthDefault
+            return cutoutlessPillWidth
         }
         let leftWidth = screen.auxiliaryTopLeftArea?.width ?? 0
         let rightWidth = screen.auxiliaryTopRightArea?.width ?? 0
-        guard leftWidth > 0 || rightWidth > 0 else { return compactPanelWidthDefault }
+        guard leftWidth > 0 || rightWidth > 0 else { return cutoutlessPillWidth }
         return screen.frame.width - leftWidth - rightWidth
     }
-
-    // MARK: - Compact panel width
-
-    /// Width of the compact pill on a screen with no hardware cutout.
-    static let compactPanelWidthDefault: CGFloat = 176
-
-    /// The compact pill is exactly this machine's cutout in every state, with
-    /// no margin and no floor — nothing about the session's usage may widen it.
-    static var compactPanelWidthBase: CGFloat { notchWidth }
 }

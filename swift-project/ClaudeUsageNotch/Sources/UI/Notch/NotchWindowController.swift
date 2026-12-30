@@ -39,21 +39,21 @@ final class NotchWindowController: NSObject {
     /// The pill plus `AgentStatusGlow.outset` of margin, always reserved so the
     /// window doesn't resize whenever an agent starts or stops working.
     private var compactSize: NSSize {
-        let extraRows = appSettings.compactExtraWindows(for: appState.snapshot).count
+        let extraRows = appSettings.optionalWindows(for: appState.snapshot).count
         let strip = appState.showsCompactContent ? Theme.compactStripHeight(extraRows: extraRows) : 0
         return NSSize(
-            width: ScreenUtils.compactPanelWidthBase + AgentStatusGlow.outset * 2,
+            width: ScreenUtils.notchWidth + AgentStatusGlow.outset * 2,
             height: ScreenUtils.notchHeight + strip + AgentStatusGlow.outset
         )
     }
+
     private var expandedSize: NSSize {
         let mode = appState.expandedMode
         return NSSize(
             width: ExpandedPanelGeometry.width(for: mode),
             height: ScreenUtils.notchHeight
                 + ExpandedPanelGeometry.windowContentHeight(
-                    for: mode,
-                    extraCards: appSettings.expandedExtraCardCount(for: appState.snapshot))
+                    for: mode, extraCards: appSettings.optionalWindows(for: appState.snapshot).count)
         )
     }
 
@@ -63,7 +63,7 @@ final class NotchWindowController: NSObject {
         self.panel = KeyablePanel(
             contentRect: NSRect(
                 origin: .zero,
-                size: NSSize(width: ScreenUtils.compactPanelWidthBase + AgentStatusGlow.outset * 2, height: 30)
+                size: NSSize(width: ScreenUtils.notchWidth + AgentStatusGlow.outset * 2, height: 30)
             ),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -101,16 +101,16 @@ final class NotchWindowController: NSObject {
             }
             .store(in: &cancellables)
 
-        let compactSizeInputs = Publishers.MergeMany(
-            appState.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            appState.$isWorkHostFrontmost.map { _ in () }.eraseToAnyPublisher(),
-            appState.$isNotchUIHidden.map { _ in () }.eraseToAnyPublisher(),
-            appSettings.$showFableInCompact.map { _ in () }.eraseToAnyPublisher(),
-            appSettings.$showCreditsInCompact.map { _ in () }.eraseToAnyPublisher()
-        )
-        compactSizeInputs
+        let panelSizeInputs: [AnyPublisher<Void, Never>] = [
+            appState.$snapshot.map { _ in }.eraseToAnyPublisher(),
+            appState.$isWorkHostFrontmost.map { _ in }.eraseToAnyPublisher(),
+            appState.$isNotchUIHidden.map { _ in }.eraseToAnyPublisher(),
+            appSettings.$showsFable.map { _ in }.eraseToAnyPublisher(),
+            appSettings.$showsCredits.map { _ in }.eraseToAnyPublisher(),
+        ]
+        Publishers.MergeMany(panelSizeInputs)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.updateCompactLayoutIfNeeded() }
+            .sink { [weak self] in self?.resizeIfNeeded() }
             .store(in: &cancellables)
     }
 
@@ -146,7 +146,6 @@ final class NotchWindowController: NSObject {
     // MARK: - Click-outside to dismiss
 
     private func startClickOutsideMonitor() {
-        if let m = clickOutsideMonitor { NSEvent.removeMonitor(m) }
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -161,9 +160,8 @@ final class NotchWindowController: NSObject {
     // MARK: - Hover polling
 
     private func startHoverTimer() {
-        hoverTimer?.invalidate()
         let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.pollHover() }
+            MainActor.assumeIsolated { self?.pollHover() }
         }
         RunLoop.main.add(timer, forMode: .common)
         hoverTimer = timer
@@ -215,17 +213,19 @@ final class NotchWindowController: NSObject {
 
     // MARK: - Layout
 
-    private func updateCompactLayoutIfNeeded() {
-        guard !appState.notchPhase.isExpanded else { return }
-        let target = compactSize
+    /// The size the panel should have right now, ignoring any animation under way.
+    private var targetSize: NSSize {
+        appState.notchPhase.isExpanded ? expandedSize : compactSize
+    }
+
+    private func resizeIfNeeded() {
+        let target = targetSize
         guard abs(panel.frame.width - target.width) > 0.5
             || abs(panel.frame.height - target.height) > 0.5 else { return }
         animate(to: target, duration: 0.25, timing: .easeInEaseOut)
     }
 
     private func applyPhase(_ phase: NotchPhase) {
-        let targetSize = phase.isExpanded ? expandedSize : compactSize
-
         let isExpanding = phase.isExpanded
                        && panel.frame.height < (ScreenUtils.notchHeight + Layout.expandedHeightThreshold)
 
@@ -238,7 +238,9 @@ final class NotchWindowController: NSObject {
         let midSize = NSSize(width: expandedSize.width, height: compactSize.height)
         animate(to: midSize, duration: Layout.expandPhase1Duration, timing: .easeOut)
         DispatchQueue.main.asyncAfter(deadline: .now() + Layout.expandPhase2Delay) { [weak self] in
-            self?.animate(to: targetSize, duration: Layout.expandPhase2Duration, timing: .easeInEaseOut)
+            // The pointer can leave during the first phase, which collapses the panel.
+            guard let self, self.appState.notchPhase.isExpanded else { return }
+            self.animate(to: self.targetSize, duration: Layout.expandPhase2Duration, timing: .easeInEaseOut)
         }
     }
 
@@ -249,76 +251,5 @@ final class NotchWindowController: NSObject {
             ctx.timingFunction = CAMediaTimingFunction(name: timing)
             panel.animator().setFrame(NSRect(origin: origin, size: size), display: true)
         }
-    }
-}
-
-// MARK: - Keyable panel
-
-/// A borderless panel returns `canBecomeKey == false`, which blocks text-field
-/// editing. With `becomesKeyOnlyIfNeeded` and `.nonactivatingPanel`, overriding it
-/// makes the panel key on click-into-field only, never foregrounding the app.
-private final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-
-    /// An accessory app has no menu bar, so Edit-menu key equivalents never reach
-    /// the focused field editor. Dispatch them down the responder chain.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
-            return super.performKeyEquivalent(with: event)
-        }
-        let action: Selector?
-        switch event.charactersIgnoringModifiers {
-        case "a": action = #selector(NSText.selectAll(_:))
-        case "c": action = #selector(NSText.copy(_:))
-        case "v": action = #selector(NSText.paste(_:))
-        case "x": action = #selector(NSText.cut(_:))
-        case "z": action = Selector(("undo:"))
-        default:  action = nil
-        }
-        if let action, NSApp.sendAction(action, to: nil, from: self) {
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
-// MARK: - Root SwiftUI view
-
-struct RootNotchView: View {
-    @ObservedObject var appState: AppState
-    let appSettings: AppSettings
-    let controller: NotchWindowController
-
-    var body: some View {
-        Group {
-            if !appState.notchPhase.isExpanded {
-                CompactView(appState: appState, appSettings: appSettings)
-                    .onTapGesture { controller.send(.tapped) }
-                    .contextMenu {
-                        Button {
-                            appState.expandedMode = .settings
-                            controller.send(.pinRequested)
-                        } label: {
-                            Label("Settings", systemImage: "gearshape.fill")
-                        }
-                        Button { NotificationService.shared.sendTest() } label: {
-                            Label("Send test notification", systemImage: "bell.fill")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            NSApplication.shared.terminate(nil)
-                        } label: {
-                            Label("Quit ClaudeUsageNotch", systemImage: "power")
-                        }
-                    }
-            } else {
-                ExpandedPanelView(appState: appState, appSettings: appSettings, controller: controller)
-                    .transition(.asymmetric(
-                        insertion: .identity,
-                        removal: .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
-                    ))
-            }
-        }
-        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: appState.notchPhase.isExpanded)
     }
 }

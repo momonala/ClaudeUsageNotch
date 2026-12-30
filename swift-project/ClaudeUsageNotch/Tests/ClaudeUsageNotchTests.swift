@@ -15,8 +15,7 @@ final class ClaudeUsageMappingTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: json)
-        let snapshot = try ClaudeUsageMapper.snapshot(from: dto)
+        let snapshot = try ClaudeUsageMapper.snapshot(fromJSON: json)
 
         XCTAssertEqual(snapshot.sessionWindow.percentUsed, 0.425, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(snapshot.weeklyWindow).percentUsed, 0.610, accuracy: 0.001)
@@ -39,8 +38,7 @@ final class ClaudeUsageMappingTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: json)
-        let snapshot = try ClaudeUsageMapper.snapshot(from: dto)
+        let snapshot = try ClaudeUsageMapper.snapshot(fromJSON: json)
 
         let fable = try XCTUnwrap(snapshot.weeklyFableWindow)
         XCTAssertEqual(fable.type, .weeklyFable)
@@ -62,8 +60,7 @@ final class ClaudeUsageMappingTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: json)
-        let snapshot = try ClaudeUsageMapper.snapshot(from: dto)
+        let snapshot = try ClaudeUsageMapper.snapshot(fromJSON: json)
 
         let credit = try XCTUnwrap(snapshot.creditWindow)
         XCTAssertEqual(credit.type, .monthly)
@@ -86,8 +83,7 @@ final class ClaudeUsageMappingTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: json)
-        let snapshot = try ClaudeUsageMapper.snapshot(from: dto)
+        let snapshot = try ClaudeUsageMapper.snapshot(fromJSON: json)
 
         XCTAssertNil(snapshot.creditWindow)
     }
@@ -97,8 +93,7 @@ final class ClaudeUsageMappingTests: XCTestCase {
         { "five_hour": { "resets_at": "2026-05-18T10:00:00Z" } }
         """.data(using: .utf8)!
 
-        let dto = try JSONDecoder().decode(ClaudeUsageDTO.self, from: json)
-        XCTAssertThrowsError(try ClaudeUsageMapper.snapshot(from: dto)) { error in
+        XCTAssertThrowsError(try ClaudeUsageMapper.snapshot(fromJSON: json)) { error in
             guard case ProviderError.decoding = error else {
                 return XCTFail("Expected ProviderError.decoding, got \(error)")
             }
@@ -173,8 +168,7 @@ final class NotificationServiceEvaluateTests: XCTestCase {
 
     private func snapshot(percent: Double) -> ServiceUsageSnapshot {
         ServiceUsageSnapshot(
-            sessionWindow: UsageWindow(type: .session, percentUsed: percent,
-                                       lastUpdated: Date()),
+            sessionWindow: UsageWindow(type: .session, percentUsed: percent),
             capturedAt: Date()
         )
     }
@@ -227,7 +221,7 @@ final class AgentStatusTests: XCTestCase {
     private let now: TimeInterval = 1_000_000
 
     private func entry(_ status: AgentSessionEntry.Reported, _ event: String, age: TimeInterval) -> AgentSessionEntry {
-        AgentSessionEntry(status: status, event: event, ts: now - age, cwd: "")
+        AgentSessionEntry(status: status, event: event, ts: now - age)
     }
 
     func test_aggregate_ranksNeedsInputThenWorkingThenCompleted() {
@@ -244,7 +238,6 @@ final class AgentStatusTests: XCTestCase {
         let entry = try JSONDecoder().decode(AgentSessionEntry.self, from: json)
         XCTAssertEqual(entry.status, .working)
         XCTAssertEqual(entry.event, "PreToolUse")
-        XCTAssertEqual(entry.cwd, "/tmp/project")
     }
 
     func test_staleActiveEntry_readsAsIdle() {
@@ -292,8 +285,7 @@ final class CompactCountdownTests: XCTestCase {
         UsageWindow(
             type: .session,
             percentUsed: 1.0,
-            resetAt: now.addingTimeInterval(seconds),
-            lastUpdated: now
+            resetAt: now.addingTimeInterval(seconds)
         )
     }
 
@@ -479,5 +471,57 @@ final class NotchPhaseTests: XCTestCase {
         XCTAssertEqual(reduced(.collapsed, .pinRequested), .pinned(pointerInside: false))
         XCTAssertEqual(reduced(.hoverExpanded, .pinRequested), .pinned(pointerInside: true))
         XCTAssertEqual(reduced(.pinned(pointerInside: true), .pinRequested), .pinned(pointerInside: true))
+    }
+}
+
+// MARK: - AppSettings
+
+@MainActor
+final class AppSettingsTests: XCTestCase {
+    private let suiteName = "com.claudeusagenotch.tests.settings"
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        defaults = UserDefaults(suiteName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        super.tearDown()
+    }
+
+    func test_emptyAddressAndNoThresholds_surviveARelaunch() {
+        let settings = AppSettings(defaults: defaults)
+        settings.apiBaseURL = ""
+        settings.thresholds = []
+
+        let relaunched = AppSettings(defaults: defaults)
+        XCTAssertFalse(relaunched.syncEnabled)
+        XCTAssertEqual(relaunched.thresholds, [])
+    }
+
+    /// These names are on disk already: renaming one resets the user's choice.
+    func test_readsEveryStoredPreference() {
+        let prefix = "claudeusagenotch."
+        defaults.set(60, forKey: prefix + "pollIntervalSeconds")
+        defaults.set(false, forKey: prefix + "notificationsEnabled")
+        defaults.set([0.5, 1], forKey: prefix + "thresholds")
+        defaults.set("https://example.com", forKey: prefix + "apiBaseURL")
+        defaults.set(1800, forKey: prefix + "syncIntervalSeconds")
+        defaults.set(false, forKey: prefix + "showAgentStatusPulse")
+        defaults.set(false, forKey: prefix + "showFableInCompact")
+        defaults.set(false, forKey: prefix + "showCreditsInCompact")
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.pollIntervalSeconds, 60)
+        XCTAssertFalse(settings.notificationsEnabled)
+        XCTAssertEqual(settings.thresholds, [0.5, 1])
+        XCTAssertEqual(settings.apiBaseURL, "https://example.com")
+        XCTAssertEqual(settings.syncIntervalSeconds, 1800)
+        XCTAssertFalse(settings.showAgentStatusPulse)
+        XCTAssertFalse(settings.showsFable)
+        XCTAssertFalse(settings.showsCredits)
     }
 }

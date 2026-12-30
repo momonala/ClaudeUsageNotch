@@ -3,7 +3,6 @@ import SwiftUI
 /// Theme tokens. All design constants live here — do not inline values in views.
 enum Theme {
     static let background      = Color(red: 0.04, green: 0.04, blue: 0.05)
-    static let surface         = Color.white.opacity(0.06)
     static let stroke          = Color.white.opacity(0.10)
     static let textPrimary     = Color.white.opacity(0.96)
     static let textSecondary   = Color.white.opacity(0.62)

@@ -82,9 +82,7 @@ fi
 # ── 3. commit version bump + tag + push ──────────────────────────────────────
 say "Committing version bump + tagging $TAG"
 ( cd "$PROJECT_DIR" && git add "$INFO_PLIST" \
-  && git commit -m "chore: release $TAG
-
-Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>" >/dev/null )
+  && git commit -m "chore: release $TAG" >/dev/null )
 BRANCH=$(cd "$PROJECT_DIR" && git rev-parse --abbrev-ref HEAD)
 ( cd "$PROJECT_DIR" && git push origin "$BRANCH" && git tag "$TAG" && git push origin "$TAG" )
 

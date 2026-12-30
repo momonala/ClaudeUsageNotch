@@ -2,14 +2,14 @@ import Foundation
 
 /// Whether the stored credentials work, when usage last synced, and whether a
 /// sync is in flight.
-public struct ConnectionState: Hashable {
-    public enum Credentials: Hashable {
+struct ConnectionState: Hashable {
+    enum Credentials: Hashable {
         case notConfigured
         case expired
         case connected(lastSync: Date?)
     }
 
-    public enum Event: Hashable {
+    enum Event: Hashable {
         case started(hasCredentials: Bool)
         case credentialsSaved
         case refreshRequested
@@ -17,32 +17,32 @@ public struct ConnectionState: Hashable {
         case failed(ProviderError)
     }
 
-    public enum Effect: Hashable {
+    enum Effect: Hashable {
         case notifyCredentialsExpired
     }
 
-    public var credentials: Credentials
-    public var isSyncing: Bool
+    var credentials: Credentials
+    var isSyncing: Bool
 
-    public static let notConfigured = ConnectionState(credentials: .notConfigured)
+    static let notConfigured = ConnectionState(credentials: .notConfigured)
 
-    public init(credentials: Credentials, isSyncing: Bool = false) {
+    init(credentials: Credentials, isSyncing: Bool = false) {
         self.credentials = credentials
         self.isSyncing = isSyncing
     }
 
-    public var isConnected: Bool {
+    var isConnected: Bool {
         if case .connected = credentials { return true }
         return false
     }
 
-    public var lastSyncedAt: Date? {
+    var lastSyncedAt: Date? {
         guard !isSyncing, case .connected(let at) = credentials else { return nil }
         return at
     }
 
     @discardableResult
-    public mutating func reduce(_ event: Event) -> Effect? {
+    mutating func reduce(_ event: Event) -> Effect? {
         switch event {
         case .started(let hasCredentials):
             if !hasCredentials {

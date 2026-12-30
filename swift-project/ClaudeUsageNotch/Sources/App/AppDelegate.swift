@@ -7,13 +7,12 @@ import ServiceManagement
 /// and the polling pipeline.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let appState    = AppState()
-    let appSettings = AppSettings()
-    var notchController: NotchWindowController?
-    var coordinator: UsageCoordinator?
-    var historySync: HistorySyncService?
-    var cancellables = Set<AnyCancellable>()
-
+    private let appState    = AppState()
+    private let appSettings = AppSettings()
+    private var notchController: NotchWindowController?
+    private var coordinator: UsageCoordinator?
+    private var historySync: HistorySyncService?
+    private var cancellables = Set<AnyCancellable>()
     private var onboardingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,12 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         NSLog("[ClaudeUsageNotch] launched — v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
 
-        coordinator = UsageCoordinator(
-            appState: appState,
-            appSettings: appSettings,
-            usageService: UsageService.shared,
-            notifications: NotificationService.shared
-        )
+        coordinator = UsageCoordinator(appState: appState, appSettings: appSettings)
         coordinator?.start()
 
         historySync = HistorySyncService(settings: appSettings)
@@ -42,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(for: .seconds(10))
                 self?.coordinator?.refreshNow()
             }
         }
@@ -71,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .sink { [weak self] show in self?.presentOnboarding(show: show) }
             .store(in: &cancellables)
 
-        if ClaudeOAuthCredential.current() == nil {
+        if appState.connection.credentials == .notConfigured {
             appState.showOnboarding = true
         }
     }

@@ -6,7 +6,7 @@ import SwiftUI
 /// keyboard access and VoiceOver come from the platform. Switches and
 /// checkboxes use `NotchToggleStyles`, which exists only because AppKit
 /// desaturates its own controls on a panel that never takes key focus.
-struct InlineSettingsView: View {
+struct SettingsPane: View {
     @ObservedObject var appSettings: AppSettings
     @ObservedObject var appState: AppState
 
@@ -44,12 +44,7 @@ struct InlineSettingsView: View {
 
     private var notificationsSection: some View {
         SettingsSection("Notifications") {
-            SettingsRow("Usage alerts") {
-                Toggle("", isOn: $appSettings.notificationsEnabled)
-                    .toggleStyle(.notchSwitch)
-                    .labelsHidden()
-                    .accessibilityLabel("Usage alerts")
-            }
+            switchRow("Usage alerts", isOn: $appSettings.notificationsEnabled)
 
             Group {
                 SettingsRow("Alert at", indented: true) {
@@ -87,36 +82,16 @@ struct InlineSettingsView: View {
 
     private var generalSection: some View {
         SettingsSection("General") {
-            SettingsRow("Launch at login") {
-                Toggle("", isOn: $appSettings.launchAtLogin)
-                    .toggleStyle(.notchSwitch)
-                    .labelsHidden()
-                    .accessibilityLabel("Launch at login")
-            }
-
-            SettingsRow("Agent status glow",
-                        caption: "Pulse the notch when a session is working or needs input") {
-                Toggle("", isOn: $appSettings.showAgentStatusPulse)
-                    .toggleStyle(.notchSwitch)
-                    .labelsHidden()
-                    .accessibilityLabel("Agent status glow")
-            }
-
-            SettingsRow("Show Fable limit",
-                        caption: "Show the weekly Fable limit in the compact bar and the expanded panel") {
-                Toggle("", isOn: $appSettings.showFableInCompact)
-                    .toggleStyle(.notchSwitch)
-                    .labelsHidden()
-                    .accessibilityLabel("Show Fable limit")
-            }
-
-            SettingsRow("Show usage credits",
-                        caption: "Show usage credits in the compact bar and the expanded panel") {
-                Toggle("", isOn: $appSettings.showCreditsInCompact)
-                    .toggleStyle(.notchSwitch)
-                    .labelsHidden()
-                    .accessibilityLabel("Show usage credits")
-            }
+            switchRow("Launch at login", isOn: $appSettings.launchAtLogin)
+            switchRow("Agent status glow",
+                      caption: "Pulse the notch when a session is working or needs input",
+                      isOn: $appSettings.showAgentStatusPulse)
+            switchRow("Show Fable limit",
+                      caption: "Show the weekly Fable limit in the compact bar and the expanded panel",
+                      isOn: $appSettings.showsFable)
+            switchRow("Show usage credits",
+                      caption: "Show usage credits in the compact bar and the expanded panel",
+                      isOn: $appSettings.showsCredits)
 
             SettingsRow("Check usage every") {
                 intervalPicker(selection: $appSettings.pollIntervalSeconds,
@@ -147,12 +122,34 @@ struct InlineSettingsView: View {
                 intervalPicker(selection: $appSettings.syncIntervalSeconds,
                                accessibilityLabel: "Upload every")
             }
-            .disabled(syncDisabled)
+            .disabled(!appSettings.syncEnabled)
         }
     }
 
     private var syncFooter: String? {
         urlIsInvalid ? "Enter a full address including http:// or https://." : nil
+    }
+
+    /// An empty address is valid — it's how sync is switched off.
+    private func validateURL() {
+        let address = appSettings.apiBaseURL.trimmingCharacters(in: .whitespaces)
+        urlIsInvalid = !address.isEmpty && !Self.isHTTPAddress(address)
+    }
+
+    private static func isHTTPAddress(_ address: String) -> Bool {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased() else { return false }
+        return ["http", "https"].contains(scheme) && url.host?.isEmpty == false
+    }
+
+    // MARK: - Rows
+
+    private func switchRow(_ title: String, caption: String? = nil, isOn: Binding<Bool>) -> some View {
+        SettingsRow(title, caption: caption) {
+            Toggle("", isOn: isOn)
+                .toggleStyle(.notchSwitch)
+                .labelsHidden()
+                .accessibilityLabel(title)
+        }
     }
 
     // MARK: - Interval pop-up buttons
@@ -206,28 +203,6 @@ struct InlineSettingsView: View {
             }
         )
     }
-
-    // MARK: - Account state
-
-    private var syncDisabled: Bool { !appSettings.syncEnabled }
-
-    /// An empty address is valid — it's how sync is switched off.
-    private func validateURL() {
-        let trimmed = appSettings.apiBaseURL.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
-            urlIsInvalid = false
-            return
-        }
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty
-        else {
-            urlIsInvalid = true
-            return
-        }
-        urlIsInvalid = false
-    }
-
 }
 
 // MARK: - Account row content
@@ -261,99 +236,3 @@ private struct AccountRow {
         }
     }
 }
-
-// MARK: - Grouped form primitives
-
-/// A sentence-case header over a group of rows, with optional explanatory text
-/// below.
-private struct SettingsSection<Content: View>: View {
-    let title: String
-    /// Validation message shown under the group. Nil when the group is valid.
-    var footer: String?
-    @ViewBuilder let content: () -> Content
-
-    init(_ title: String,
-         footer: String? = nil,
-         @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.footer = footer
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(Theme.settingsSectionFont)
-                .foregroundColor(Theme.labelSecondary)
-
-            VStack(alignment: .leading, spacing: 0) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let footer {
-                Text(footer)
-                    .font(Theme.settingsCaptionFont)
-                    .foregroundColor(Theme.statusWarning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-/// One row: leading label (plus optional caption), trailing control, uniform
-/// minimum height. Reads `isEnabled` so a disabled row's text drops to the
-/// tertiary label color without the caller applying opacity to every subview.
-private struct SettingsRow<Control: View>: View {
-    @Environment(\.isEnabled) private var isEnabled
-
-    let title: String
-    var caption: String?
-    var icon: String?
-    var iconTint: Color?
-    var indented: Bool
-    @ViewBuilder let control: () -> Control
-
-    init(_ title: String,
-         caption: String? = nil,
-         icon: String? = nil,
-         iconTint: Color? = nil,
-         indented: Bool = false,
-         @ViewBuilder control: @escaping () -> Control) {
-        self.title = title
-        self.caption = caption
-        self.icon = icon
-        self.iconTint = iconTint
-        self.indented = indented
-        self.control = control
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 11))
-                    .foregroundColor(isEnabled ? (iconTint ?? Theme.labelSecondary) : Theme.labelTertiary)
-                    .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(Theme.settingsRowFont)
-                    .foregroundColor(isEnabled ? Theme.labelPrimary : Theme.labelTertiary)
-                if let caption {
-                    Text(caption)
-                        .font(Theme.settingsCaptionFont)
-                        .foregroundColor(isEnabled ? Theme.labelSecondary : Theme.labelTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            control()
-        }
-        .padding(.leading, indented ? Theme.settingsRowIndent : 0)
-        .padding(.vertical, Theme.settingsRowPaddingV)
-        .frame(minHeight: Theme.settingsRowMinHeight)
-    }
-}
-

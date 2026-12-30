@@ -8,10 +8,17 @@ enum LocalHistoryReader {
     /// Assistant lines timestamped at or after `since`. Files not modified since then are skipped unread.
     static func read(since: Date, in folder: URL = transcriptsFolder) -> [UsageRecord] {
         transcripts(in: folder, modifiedSince: since).flatMap { file -> [UsageRecord] in
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
-            return text.split(separator: "\n").compactMap { parseAssistantLine(Data($0.utf8), since: since) }
+            guard let transcript = try? Data(contentsOf: file, options: .mappedIfSafe) else { return [] }
+            return autoreleasepool {
+                transcript.split(separator: UInt8(ascii: "\n"))
+                    .filter { $0.range(of: assistantMarker) != nil }
+                    .compactMap { parseAssistantLine($0, since: since) }
+            }
         }
     }
+
+    /// Most of a transcript is user and tool lines; checking the bytes first avoids parsing them as JSON.
+    private static let assistantMarker = Data(#""assistant""#.utf8)
 
     private static func transcripts(in folder: URL, modifiedSince since: Date) -> [URL] {
         let files = FileManager.default.enumerator(

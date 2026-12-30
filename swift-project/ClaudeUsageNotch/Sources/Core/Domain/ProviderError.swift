@@ -1,7 +1,7 @@
 import Foundation
 
 /// Categorised provider errors so the UI can react meaningfully.
-public enum ProviderError: Error, Hashable, CustomStringConvertible {
+enum ProviderError: Error, Hashable, CustomStringConvertible {
     case missingCredentials
     case unauthorized          // 401/403
     case rateLimited           // 429
@@ -10,7 +10,7 @@ public enum ProviderError: Error, Hashable, CustomStringConvertible {
     case server(Int)           // 5xx
     case unknown(String)
 
-    public var description: String {
+    var description: String {
         switch self {
         case .missingCredentials: return "Missing credentials"
         case .unauthorized:       return "Authentication expired"
@@ -24,7 +24,7 @@ public enum ProviderError: Error, Hashable, CustomStringConvertible {
         }
     }
 
-    public var isAuthIssue: Bool {
+    var isAuthIssue: Bool {
         switch self {
         case .unauthorized, .missingCredentials: return true
         default: return false

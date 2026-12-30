@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Analytics mode of the expanded panel: charts on the left, cost breakdowns on the right.
-struct UsageChartView: View {
+struct AnalyticsPane: View {
     @ObservedObject var appState: AppState
     let appSettings: AppSettings
 
