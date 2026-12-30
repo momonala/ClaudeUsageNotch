@@ -15,7 +15,7 @@ for anything that risks exposing user credentials or data.
 ## Threat Model
 
 ClaudeUsageNotch is a macOS app that reads Claude Code's own OAuth token, from
-`~/.claude/.credentials.json` or the Keychain, and never stores or refreshes it. It
+the Keychain, and never stores or refreshes it. It
 calls `api.anthropic.com` and `status.anthropic.com` over HTTPS and accepts no inbound
 traffic. When a sync server address is set, it also sends that server token counts,
 model names, working directories, git branches and quota percentages, never prompts or

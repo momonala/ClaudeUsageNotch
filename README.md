@@ -186,7 +186,7 @@ Sources/
 │
 ├── Providers/Claude/
 │   ├── ClaudeProvider.swift       Fetches plan usage with the CLI's OAuth token
-│   ├── ClaudeOAuthCredential.swift  CLI token: file → Keychain, read-only
+│   ├── ClaudeOAuthCredential.swift  CLI token from the Keychain, read-only
 │   ├── ClaudeEndpoint.swift       URL and headers
 │   └── ClaudeUsageDTO.swift       The response, and its mapping to ServiceUsageSnapshot
 │
@@ -377,7 +377,7 @@ miss along its edge would collapse it mid-interaction.
 ## Auth
 
 The app uses Claude Code's own login, so signing in means running `claude` once. It reads the
-token from `~/.claude/.credentials.json`, or else the `Claude Code-credentials` Keychain item.
+token from the `Claude Code-credentials` Keychain item.
 
 Keychain reads go through `/usr/bin/security` (`KeychainReader`). The items allow Apple's
 tools, so this never prompts. Reading them in-process would: a self-signed build has no team

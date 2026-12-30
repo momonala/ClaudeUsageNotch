@@ -109,30 +109,22 @@ final class ClaudeOAuthCredentialTests: XCTestCase {
         ClaudeOAuthCredential.parse(from: Data(json.utf8))
     }
 
-    func test_parse_findsTheTokenInEveryKnownShape() {
-        for json in [#"{"claudeAiOauth":{"accessToken":"t"}}"#, #"{"claudeAiOauthToken":"t"}"#,
-                     #"{"accessToken":"t"}"#, #"{"oauth_token":"t"}"#, #"{"token":"t"}"#] {
-            XCTAssertEqual(parse(json)?.accessToken, "t", json)
-        }
+    func test_parse_readsTheTokenAndMillisecondExpiry() {
+        let credential = parse(#"{"claudeAiOauth":{"accessToken":"t","expiresAt":4070908800000}}"#)
+        XCTAssertEqual(credential?.accessToken, "t")
+        XCTAssertEqual(credential?.expiresAt, Date(timeIntervalSince1970: 4_070_908_800))
     }
 
     func test_parse_withoutAUsableToken_isNil() {
-        for json in [#"{"token":""}"#, #"{"expiresAt":1}"#, "not json"] {
+        for json in [#"{"claudeAiOauth":{"accessToken":"","expiresAt":1}}"#,
+                     #"{"claudeAiOauth":{"expiresAt":1}}"#, "not json"] {
             XCTAssertNil(parse(json), json)
         }
     }
 
-    func test_parse_readsExpiryAsMillisecondsSecondsOrISO8601() {
-        let expected = Date(timeIntervalSince1970: 4_070_908_800)
-        for expiry in ["4070908800000", "4070908800", #""2099-01-01T00:00:00Z""#] {
-            XCTAssertEqual(parse(#"{"token":"t","expiresAt":\#(expiry)}"#)?.expiresAt, expected, expiry)
-        }
-    }
-
     func test_isLikelyExpired_onlyWithAPastExpiry() {
-        XCTAssertEqual(parse(#"{"token":"t","expiresAt":1000}"#)?.isLikelyExpired, true)
-        XCTAssertEqual(parse(#"{"token":"t","expiresAt":4070908800}"#)?.isLikelyExpired, false)
-        XCTAssertEqual(parse(#"{"token":"t"}"#)?.isLikelyExpired, false)
+        XCTAssertEqual(parse(#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#)?.isLikelyExpired, true)
+        XCTAssertEqual(parse(#"{"claudeAiOauth":{"accessToken":"t","expiresAt":4070908800000}}"#)?.isLikelyExpired, false)
     }
 }
 
