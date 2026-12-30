@@ -92,7 +92,7 @@ public final class UsageCoordinator {
             .sink { [weak self] interval in self?.usageService.updateInterval(interval) }
             .store(in: &cancellables)
 
-        let hasCredentials = ClaudeOAuthCredential.isAvailable()
+        let hasCredentials = ClaudeOAuthCredential.current() != nil
         appState.connection.reduce(.started(hasCredentials: hasCredentials))
         if hasCredentials {
             usageService.start(interval: appSettings.pollIntervalSeconds)

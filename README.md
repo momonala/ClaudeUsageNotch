@@ -14,13 +14,13 @@ this order:
 
 1. `SIGN_IDENTITY` from the environment, if set — always wins.
 2. The first entry of `CANDIDATE_IDENTITIES` present in the keychain: the maintainer's
-   Apple Development cert, then `ClaudeUsageNotch Local Signing` (see below).
+   `ClaudeUsageNotch Local Signing`, then the Apple Development cert.
 3. Ad-hoc, with a warning.
 
-Ad-hoc is a last resort, not a neutral default. Its signature is derived from the binary
-itself, so every rebuild is a different app to macOS and the Keychain re-prompts for the
-Claude Code credentials each time. Any stable identity fixes that — it does not have to
-be an Apple one.
+Ad-hoc is a last resort: its signature is derived from the binary itself, so every rebuild
+is a different app to macOS. A stable identity keeps the designated requirement the same
+across rebuilds. It does not stop Keychain prompts on its own, which is why the app reads
+the Keychain through `/usr/bin/security` (see [Auth](#auth)).
 
 **Giving a new machine a stable identity** (no Xcode, no Apple ID, no yearly expiry).
 Either use Keychain Access → Certificate Assistant → Create a Certificate… (Self Signed
@@ -64,9 +64,6 @@ security find-identity -v -p codesigning
 
 Confirm a build is stable with `codesign -d -r-`: the designated requirement should read
 `identifier "…" and certificate leaf = H"…"`, and be byte-identical across two rebuilds.
-The first launch after switching identities prompts once for Keychain access — choose
-**Always Allow**, and it stops there.
-
 For a from-scratch build or a different signing identity, use the modes below directly.
 
 **Mode A — no Xcode required (default)**
@@ -88,8 +85,6 @@ security find-identity -v -p codesigning
 
 SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" bash scripts/build.sh
 ```
-
-With a stable identity, macOS permanently honors "Always Allow" on the `Claude Code-credentials` Keychain item across rebuilds and sleep/wake cycles. Without it, the prompt recurs.
 
 **Mode B — xcodebuild**
 
@@ -192,8 +187,7 @@ Sources/
 ├── Providers/
 │   └── Claude/
 │       ├── ClaudeProvider.swift   Fetches plan usage with the CLI's OAuth token
-│       ├── ClaudeOAuthCredential.swift  CLI token: file → mirror → refresh → Keychain
-│       ├── ClaudeOAuthRefresher.swift   refresh_token grant, so the CLI item is read once
+│       ├── ClaudeOAuthCredential.swift  CLI token: file → Keychain, read-only
 │       ├── ClaudeEndpoint.swift
 │       └── ClaudeUsageDTO.swift
 │
@@ -209,7 +203,7 @@ Sources/
 │   └── AgentStatusService.swift   Polls the agent-status-hook status file
 │
 ├── Platform/
-│   ├── KeychainStore.swift
+│   ├── KeychainReader.swift     Keychain reads via /usr/bin/security
 │   └── ScreenUtils.swift          Notch screen detection, panel positioning, dynamic compact width
 │
 └── UI/
@@ -380,38 +374,15 @@ miss along its edge would collapse it mid-interaction.
 
 ## Auth
 
-The app uses Claude Code's own login, so signing in means running `claude` once. It looks for the
-token in `~/.claude/.credentials.json`, then the app-owned mirror, an in-process token refresh, and
-last the `Claude Code-credentials` Keychain item.
+The app uses Claude Code's own login, so signing in means running `claude` once. It reads the
+token from `~/.claude/.credentials.json`, or else the `Claude Code-credentials` Keychain item.
 
-### Why the app refreshes its own token
+Keychain reads go through `/usr/bin/security` (`KeychainReader`). The items allow Apple's
+tools, so this never prompts. Reading them in-process would: a self-signed build has no team
+id, so "Always Allow" only lasts until the next rebuild.
 
-The `Claude Code-credentials` Keychain item is owned by the Claude CLI, so reading it
-is a cross-app access gated on two separate grants: an entry in the item's trusted-app
-ACL, and the app's team id in the item's **partition list**. Claude Code rewrites the
-item on every token rotation, which resets both — and re-granting a partition entry is
-the operation macOS demands the login-keychain password for. That is why the password
-sheet used to reappear every few hours no matter how often "Always Allow" was clicked:
-the grant did stick, until the next rotation wiped it.
-
-`ClaudeOAuthCredential` therefore treats the CLI item as a *seed*, not a poll path. One
-read mirrors the blob into an app-owned Keychain item (silent, since we own it), and
-once the mirrored access token expires the app runs a `refresh_token` grant against
-`platform.claude.com/v1/oauth/token` itself (`ClaudeOAuthRefresher`) and writes the
-result back to the mirror. Refresh tokens outlive access tokens by weeks, so in steady
-state the CLI item is never touched again and no prompt appears. The CLI item is
-re-read only if a refresh is rejected outright and the credential has to be re-seeded.
-
-Resolution is serialized through an actor so two concurrent polls can't race and burn
-each other's rotated refresh token. The mirror stays silent across rebuilds **only with
-a stable code signature** — `./build.sh` picks one up automatically when the keychain
-has one (see [Build](#build)); an ad-hoc build re-prompts after every rebuild.
-`UsageService` also retries auth failures on a short fixed interval instead of its
-exponential backoff, so any access prompt re-surfaces in seconds rather than minutes.
-
-Note that Claude Code may rotate the refresh token on each grant. If a future CLI
-release starts revoking the previous one immediately, the app and the CLI would
-invalidate each other and the CLI would need a fresh `claude login`.
+The app never refreshes the token. Once it expires the notch keeps the last numbers and
+reports an auth error until Claude Code next runs and writes a new one.
 
 ---
 
@@ -550,8 +521,6 @@ rejects them.
 security add-generic-password -U -s com.claudeusagenotch.server-access -a client-id -w '<client id>'
 security add-generic-password -U -s com.claudeusagenotch.server-access -a client-secret -w '<client secret>'
 ```
-
-The first read after a rebuild may show a Keychain prompt; choose "Always Allow".
 
 - **Producer** — `HistorySyncService` POSTs new records on a timer (`syncIntervalSeconds`,
   default 10 min), 2,000 per request. A `lastSyncedAt` cursor (in `UserDefaults`) only advances

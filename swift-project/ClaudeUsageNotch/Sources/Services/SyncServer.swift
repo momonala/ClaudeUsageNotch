@@ -48,12 +48,12 @@ enum SyncServer {
         return name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "unknown"
     }()
 
-    private static let accessTokenStore = KeychainStore(service: "com.claudeusagenotch.server-access")
+    private static let accessTokenService = "com.claudeusagenotch.server-access"
 
     /// Cloudflare Access service token, when one is stored.
     private static func authorize(_ request: inout URLRequest) {
-        guard let id = accessTokenStore.get(account: "client-id"),
-              let secret = accessTokenStore.get(account: "client-secret") else { return }
+        guard let id = KeychainReader.read(service: accessTokenService, account: "client-id"),
+              let secret = KeychainReader.read(service: accessTokenService, account: "client-secret") else { return }
         request.setValue(String(decoding: id, as: UTF8.self), forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(String(decoding: secret, as: UTF8.self), forHTTPHeaderField: "CF-Access-Client-Secret")
     }

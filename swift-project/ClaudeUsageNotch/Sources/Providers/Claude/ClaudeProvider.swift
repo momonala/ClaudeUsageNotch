@@ -9,9 +9,10 @@ final class ClaudeProvider {
     }
 
     func fetchUsage() async throws -> ServiceUsageSnapshot {
-        guard let credential = await ClaudeOAuthCredential.current(session: session) else {
+        guard let credential = ClaudeOAuthCredential.current() else {
             throw ProviderError.missingCredentials
         }
+        guard !credential.isLikelyExpired else { throw ProviderError.unauthorized }
         let data = try await getUsage(token: credential.accessToken)
         do {
             return try ClaudeUsageMapper.snapshot(from: JSONDecoder().decode(ClaudeUsageDTO.self, from: data))

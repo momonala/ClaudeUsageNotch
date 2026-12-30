@@ -4,8 +4,8 @@ import Combine
 /// Owns the polling loop for Claude.
 ///
 /// Consecutive errors double the wait, capped at 5 minutes, which a 429 also
-/// forces. Auth failures skip the ramp for a short fixed retry: waiting doesn't
-/// fix them, but retrying re-surfaces the Keychain prompt in seconds.
+/// forces. Auth failures skip the ramp for a short fixed retry, so a token Claude
+/// Code has just refreshed is picked up in seconds.
 @MainActor
 public final class UsageService {
     public static let shared = UsageService()

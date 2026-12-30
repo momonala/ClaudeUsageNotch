@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .sink { [weak self] show in self?.presentOnboarding(show: show) }
             .store(in: &cancellables)
 
-        if !ClaudeOAuthCredential.isAvailable() {
+        if ClaudeOAuthCredential.current() == nil {
             appState.showOnboarding = true
         }
     }
