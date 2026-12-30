@@ -4,7 +4,7 @@ import CoreGraphics
 /// `NotchWindowController`, which sizes the `NSPanel`, and `ExpandedPanelView`,
 /// which sizes the card inside it.
 ///
-/// The window is taller than the card by `notchGap`, plus the
+/// The window is taller than the card by `shadowMargin`, plus the
 /// `ScreenUtils.notchHeight` points hidden inside the hardware notch.
 enum ExpandedPanelGeometry {
     /// Card width — also the window width, since the card spans it fully.
@@ -18,7 +18,7 @@ enum ExpandedPanelGeometry {
         }
     }
 
-    /// Height of the glass card itself, excluding the notch overlap and gap.
+    /// Height of the glass card itself, excluding the notch overlap and shadow margin.
     static func cardHeight(for mode: ExpandedMode) -> CGFloat {
         switch mode {
         case .usage:     return 120
@@ -30,8 +30,8 @@ enum ExpandedPanelGeometry {
         }
     }
 
-    /// Transparent run between the hardware notch's bottom edge and the card.
-    static func notchGap(for mode: ExpandedMode) -> CGFloat {
+    /// Transparent run below the card, so the window doesn't clip its shadow.
+    static func shadowMargin(for mode: ExpandedMode) -> CGFloat {
         switch mode {
         case .usage:     return 38
         case .analytics: return 28
@@ -53,6 +53,6 @@ enum ExpandedPanelGeometry {
     /// Panel content height below the screen top, excluding the notch overlap.
     /// Callers add `ScreenUtils.notchHeight` to get the full panel height.
     static func windowContentHeight(for mode: ExpandedMode, extraCards: Int) -> CGFloat {
-        cardHeight(for: mode, extraCards: extraCards) + notchGap(for: mode)
+        cardHeight(for: mode, extraCards: extraCards) + shadowMargin(for: mode)
     }
 }

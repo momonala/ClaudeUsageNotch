@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Expanded notch panel: a black strip overlapping the hardware notch, a
-/// transparent gap, then the card, which holds the header and one pane per
+/// Expanded notch panel: a black strip overlapping the hardware notch, then the
+/// card flush beneath it, which holds the header and one pane per
 /// `ExpandedMode`. Every size comes from `ExpandedPanelGeometry`, shared with the
 /// window controller.
 struct ExpandedPanelView: View {
@@ -15,7 +15,8 @@ struct ExpandedPanelView: View {
             .frame(width: ExpandedPanelGeometry.width(for: appState.expandedMode), height: cardHeight)
             .scaleEffect(appeared ? 1 : 0.90, anchor: .top)
             .opacity(appeared ? 1 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, ScreenUtils.notchHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(alignment: .top) {
                 Color.black.frame(height: ScreenUtils.notchHeight)
             }
@@ -52,7 +53,7 @@ struct ExpandedPanelView: View {
         }
     }
 
-    /// Card height only; the notch overlap and gap are the window's business.
+    /// Card height only; the notch overlap and shadow margin are the window's business.
     private var cardHeight: CGFloat {
         ExpandedPanelGeometry.cardHeight(
             for: appState.expandedMode,
