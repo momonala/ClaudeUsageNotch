@@ -1,44 +1,24 @@
 # ClaudeUsageNotch
 
-Two components in one repo:
+- `swift-project/ClaudeUsageNotch/`: the macOS notch app (Swift/SwiftUI).
+- `claude-usage-notch-server/`: the analytics server (Flask, SQLite). A git submodule, so commit there first, then the pointer here.
 
-- `swift-project/ClaudeUsageNotch/` — the macOS notch app (Swift/SwiftUI).
-- `claude-usage-notch-server/` — the Python analytics server (Flask + SQLite), a git submodule.
+`README.md` has the architecture, data flow and API contract.
 
-Read `README.md` first for architecture, data flow, and the API contract.
+## Checking a change
 
-## Build & test
-
-To validate a change, run the relevant tests and then the root build script.
-
-**1. Tests**
-
-Swift unit tests (`Tests/ClaudeUsageNotchTests.swift`) are an XcodeGen
-unit-test target — there is no SPM package, so run them through `xcodebuild`
-from `swift-project/ClaudeUsageNotch/`:
+Swift tests, from `swift-project/ClaudeUsageNotch/`. There is no Swift package, so `swift test` doesn't work:
 
 ```bash
-xcodegen generate                                   # regenerate ClaudeUsageNotch.xcodeproj
+xcodegen generate
 xcodebuild test -project ClaudeUsageNotch.xcodeproj \
   -scheme ClaudeUsageNotch -destination 'platform=macOS'
 ```
 
-Server tests — from `claude-usage-notch-server/` (use `uv`, never bare `python`):
+Server tests and lint, from `claude-usage-notch-server/`:
 
 ```bash
-bash test-and-lint.sh            # pytest + ruff format + ruff check
-uv run pytest tests/ -q          # tests only
+bash test-and-lint.sh
 ```
 
-**2. Build & launch**
-
-From the repo root:
-
-```bash
-./build.sh
-```
-
-It kills any running instance, builds the signed `.app` (via
-`swift-project/ClaudeUsageNotch/scripts/build.sh`), and relaunches it so the
-change can be verified live. See `README.md` for the underlying build modes
-(`SIGN_IDENTITY=…`, `USE_XCODEBUILD=1`).
+Then, from the repo root, `./build.sh`. It quits the running app, builds and signs a new one, and opens it.
