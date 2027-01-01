@@ -3,7 +3,7 @@
 - `swift-project/ClaudeUsageNotch/`: the macOS notch app (Swift/SwiftUI).
 - `claude-usage-notch-server/`: the analytics server (Flask, SQLite). A git submodule, so commit there first, then the pointer here.
 
-`README.md` has the architecture, data flow and API contract.
+`README.md` has the architecture, data flow and how the notch window and status ring behave. The server's own README has the API.
 
 ## Checking a change
 

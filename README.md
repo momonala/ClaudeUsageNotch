@@ -2,31 +2,217 @@
 
 A native macOS app that displays Claude Code usage (session + weekly quota) live in the hardware notch.
 
-The notch panel works like iOS Dynamic Island: the top portion sits inside the physical camera housing (black on black), and only the visible extension below is rendered. Hover to expand; click to pin open.
+It works like the iPhone's Dynamic Island: the top of the panel hides behind the camera housing, black on black, and
+only the strip below it shows. Hover to expand, click to pin open.
 
----
+## Quick start
 
-## Build
-
-Clone with `--recurse-submodules`; the sync server is a git submodule.
+Needs macOS 26, a MacBook with a notch, Xcode's command line tools (`xcode-select --install`) and a Claude Code login
+(run `claude` once).
 
 ```bash
-./build.sh
+git clone --recurse-submodules git@github.com:momonala/ClaudeUsageNotch.git   # the sync server is a submodule
+cd ClaudeUsageNotch/swift-project/ClaudeUsageNotch
+bash scripts/build.sh
+open build/ClaudeUsageNotch.app
 ```
 
-Run from the repo root, this kills any running instance, builds the app and relaunches it. `build.sh` is
-gitignored because each Mac names its own signing certificate in it. On a new Mac, use the modes below, or
-write one that passes `SIGN_IDENTITY` to `swift-project/ClaudeUsageNotch/scripts/build.sh`.
+Day to day, `./build.sh` in the repo root quits the running app, builds and reopens it. It is gitignored because it
+names this Mac's signing certificate. On a new Mac, write one that passes `SIGN_IDENTITY` to `scripts/build.sh`, see
+[Signing](#signing).
 
-Without `SIGN_IDENTITY` the build is signed ad-hoc. That signature is derived from the binary, so macOS
-treats every rebuild as a different app. A certificate keeps the app's identity the same across rebuilds.
-It doesn't stop Keychain prompts on its own, which is why the app reads the Keychain through
-`/usr/bin/security` (see [Auth](#auth)).
+To see what your sessions are doing in the notch, also add the [agent status hook](#agent-status-hook).
 
-**Giving a new machine a stable identity** (no Xcode, no Apple ID, no yearly expiry).
-Either use Keychain Access → Certificate Assistant → Create a Certificate… (Self Signed
-Root, Code Signing, override the defaults to extend the 365-day validity), or from the
-shell:
+## How it works
+
+```mermaid
+flowchart LR
+    oauth["Claude Code's<br/>OAuth token"] --> usage["UsageService<br/>polls and backs off"]
+    usage --> coord[UsageCoordinator]
+    incident[IncidentMonitor] --> state
+    hook["agent-status-hook"] -->|agent-status.json| agent[AgentStatusService] --> state
+    coord --> state[AppState] --> views[SwiftUI views]
+    coord --> notif[NotificationService]
+    coord -->|quota readings| server[(Sync server)]
+    jsonl["~/.claude/projects<br/>JSONL history"] --> hist[HistorySyncService] -->|usage records| server
+    server -->|aggregated charts| analytics[AnalyticsPane]
+```
+
+`AppState` holds what changes at runtime. `AppSettings` holds saved preferences separately, so changing a setting
+doesn't re-trigger everything watching usage. Snapshots aren't saved: the app fetches fresh on launch.
+
+The expanded panel has three modes (`ExpandedMode` in `AppState.swift`):
+
+| Mode | Content |
+|------|---------|
+| `.usage` | One card per quota window, with its reset countdown |
+| `.analytics` | API value and tokens by model, project and skill, plus quota, session and hourly charts (`AnalyticsPane`, backed by `AnalyticsData`) |
+| `.settings` | Account, notifications, general and sync server settings |
+
+Claude's usage endpoints are undocumented and may change without notice.
+
+### Login
+
+The app reads Claude Code's own token from the `Claude Code-credentials` Keychain item. It reads through
+`/usr/bin/security` (`KeychainReader`), which that item already trusts, so macOS never prompts. Reading it in-process
+would prompt again after every rebuild, because a self-signed build has no team ID.
+
+The app never refreshes the token. Once it expires, the notch keeps the last numbers, reports an auth error and retries
+every 15 s until Claude Code next runs and writes a new one.
+
+### The notch window
+
+`NotchWindowController` makes a borderless, non-activating `NSPanel` at level `.popUpMenu`, above the menu bar, anchored
+to the top of the screen.
+
+- **Pill width:** exactly the gap between the menu bar's two auxiliary areas (`ScreenUtils.notchWidth`), which is the
+  cutout itself. Don't add a minimum width or an inset for the rounded corners: either is right on one Mac and wrong on
+  the next. Screens without a cutout use `cutoutlessPillWidth`.
+- **Panel margin:** the compact panel is wider than the pill by `AgentStatusGlow.outset` on its sides and bottom, so the
+  status ring can be drawn outside the black. The margin is always there, so the window doesn't resize when an agent
+  starts or stops.
+- **At the session limit** the percentage becomes a countdown of at most three characters (`45m`, `2h`, rounded down).
+  Anything longer doesn't fit and would stick out past the housing.
+- **Only over Claude Code apps:** the bars show when a terminal, an editor or the Claude desktop app is in front
+  (`FrontmostAppService`). Otherwise the pill is just the cutout and the status ring. The eye button hides the bars the
+  same way. Both meet in `AppState.showsCompactContent`.
+- **`FrontmostAppService` uses KVO with `.initial`,** not `didActivateApplicationNotification`, which only fires on a
+  change and would leave a wrong first reading in place. It ignores this app itself, because the settings pane takes
+  focus.
+
+Hover is a 40 ms timer reading `NSEvent.mouseLocation`, because tracking areas and global event monitors are unreliable
+on non-activating panels. The area that counts as hovering depends on the state (`hoverHitRect`):
+
+| State | Region |
+| --- | --- |
+| compact, notched screen | the cutout itself: top `safeAreaInsets.top` of the panel frame, inset 20 pt per side *from the pill's edges* (i.e. 20 pt + the ring margin from the panel's) |
+| compact, no cutout | full panel frame, inset 20 pt per side and 5 pt off the bottom, both measured from the pill |
+| expanded | panel frame grown 4 pt on all sides |
+
+You expand by covering the notch, not by touching the strip below it. The strip hangs over other windows' title bars, so
+it would open the panel by accident.
+
+### Agent status ring
+
+A ring around the collapsed notch shows the most urgent state across this Mac's Claude Code sessions. It can't see cloud
+sessions. Turn it off under Settings → "Agent status glow".
+
+| State | Look |
+| --- | --- |
+| working | faint cyan ring with a comet running along it: a fifth of the perimeter, solid through the middle, fading at head and tail |
+| needs input | amber ring breathing thicker and thinner (and fading out at the bottom of the breath), its inner edge pinned to the fill |
+| just completed | flat green ring, no animation |
+
+`agent-status-hook/hook.py` runs on Claude Code's hook events and writes each session's state to
+`~/Library/Application Support/ClaudeUsageNotch/agent-status.json`. `AgentStatusService` reads that every 1.5 s and picks
+needs input over working over completed. A working or waiting session with no update for 3 minutes counts as idle, so a
+killed terminal can't hold its state. `agent-status-hook/transitions.json` lists what each event writes, and both test
+suites replay it.
+
+Claude Code has no single "waiting for you" event, so amber has two sources:
+
+- **`Notification`**, by its `notification_type`: `permission_prompt`, `worker_permission_prompt` and
+  `agent_needs_input` turn it amber. `idle_prompt` only keeps an existing amber, because it fires on a timer.
+- **`Stop`**, when the last message's closing paragraph contains a `?`, or the message contains `[NEEDS-ACTION]`. Only
+  the closing paragraph counts: a question mark earlier in a long answer is usually rhetorical.
+
+The ring is animated in Core Animation (`PerimeterAnimation`), so the window server draws it. SwiftUI shapes would rebuild
+their paths every frame, which costs a lot of CPU. Two traps in the comet:
+
+- Its fade is built from nested segments that share a midpoint. Equal slices with their own opacity have to overlap, and
+  the overlaps show as bands crawling along the ring.
+- Keep its length constant along the path. Varying it near corners makes the tail lurch forward and back.
+
+### Sync server
+
+`claude-usage-notch-server/` is a Flask and SQLite service on the Raspberry Pi. It keeps usage history past Claude
+Code's own 30 days or so, and aggregates it for the charts. Its README has the API.
+
+- **Sending usage:** `HistorySyncService` posts new records every 10 minutes, 2,000 per request. Its `lastSyncedAt`
+  cursor only moves once every batch succeeds. Each run looks back 10 minutes past the cursor, because Claude Code can
+  write a line after its timestamp.
+- **Several Macs** can share a server. The server stores one row per `request_id`, which the Claude API assigns, so
+  retries and overlaps are safe.
+- **Sending quota:** `QuotaSyncService` posts each poll's reading. The "% Quota" chart holds each one until the next, and
+  shows 0 before the first and after a reset.
+- **Charts:** `AnalyticsPane` fetches them when you open analytics mode and caches them for 60 s. With no server there is
+  no chart: it never falls back to the local files.
+
+Dollar figures are what the usage would have cost at API list prices, not what you pay. Prices are in the server's
+`src/pricing.py`. A model missing from it is named in the panel's footer and counts as $0. "Projected" is the percentage
+at reset if the pace so far holds. The grey line is your normal usage: the average for the same hour or weekday over the
+last 28 full days, or the average month for All.
+
+## Configuration
+
+Preferences are saved in `UserDefaults` under `claudeusagenotch.*`. macOS owns launch at login.
+
+### Agent status hook
+
+Add this to `~/.claude/settings.json`, with the path to your clone. If you already have hooks for these events, append
+to their arrays.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
+    "PreToolUse":       [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }]
+  }
+}
+```
+
+### Server address
+
+Set it in the settings pane. The default is `http://localhost:5014`, and an empty field turns sync off. The server
+listens only on its own machine, so reach the Pi's through `https://claude-usage-notch-server.mnalavadi.org`. That
+address is behind Cloudflare Access: store a service token in the login Keychain once per Mac, or every request is
+rejected.
+
+```bash
+security add-generic-password -U -s com.claudeusagenotch.server-access -a client-id -w '<client id>'
+security add-generic-password -U -s com.claudeusagenotch.server-access -a client-secret -w '<client secret>'
+```
+
+## Development
+
+`bash scripts/build.sh` compiles with `swiftc` and needs no Xcode. `USE_XCODEBUILD=1` builds with Xcode instead, which
+needs `brew install xcodegen`. To work in Xcode, run `xcodegen generate` and open `ClaudeUsageNotch.xcodeproj`. On an
+Intel Mac, change the `-target` in `scripts/build.sh` to `x86_64-apple-macosx26.0`.
+
+### Tests
+
+```bash
+cd swift-project/ClaudeUsageNotch
+xcodegen generate
+xcodebuild test -project ClaudeUsageNotch.xcodeproj -scheme ClaudeUsageNotch -destination 'platform=macOS'
+
+python3 -m unittest discover -s agent-status-hook     # from the repo root
+bash test-and-lint.sh                                 # from claude-usage-notch-server/
+```
+
+The app is its own test host, so three things keep a test run from acting like a real launch:
+
+- `AppDelegate.applicationDidFinishLaunching` returns early under XCTest. Otherwise a second notch, Keychain reads and
+  polling would start inside the tests.
+- The test target sets `INFOPLIST_KEY_NSPrincipalClass: ""`. Xcode's default creates a second `NSApplication`, which
+  crashes before any test runs.
+- `UserDefaults.standard` in a test is the real app's preferences, so `NotificationService` takes its store through
+  `init(defaults:)`.
+
+### Signing
+
+Without `SIGN_IDENTITY` a build is signed ad-hoc, and macOS treats every rebuild as a different app. A certificate keeps
+its identity the same. List yours, then pass one:
+
+```bash
+security find-identity -v -p codesigning
+SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" bash scripts/build.sh
+```
+
+To make a self-signed one that lasts ten years, with no Apple ID:
 
 ```bash
 cat > cert.cnf <<'EOF'
@@ -63,52 +249,9 @@ rm -f key.pem bundle.p12          # the private key lives in the keychain now
 security find-identity -v -p codesigning
 ```
 
-Confirm a build is stable with `codesign -d -r- <app>`: the designated requirement should name the
-certificate and be identical across two rebuilds.
+To check it worked, `codesign -d -r- <app>` should name the certificate and print the same thing after a rebuild.
 
-**Mode A — no Xcode required (default)**
-
-```bash
-cd swift-project/ClaudeUsageNotch
-bash scripts/build.sh
-open build/ClaudeUsageNotch.app
-```
-
-Compiles with `swiftc` directly and signs ad-hoc.
-
-To sign with a specific certificate (an Apple Development
-cert, or the self-signed one above):
-
-```bash
-# list available certs
-security find-identity -v -p codesigning
-
-SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" bash scripts/build.sh
-```
-
-**Mode B — xcodebuild**
-
-```bash
-brew install xcodegen
-cd swift-project/ClaudeUsageNotch
-USE_XCODEBUILD=1 bash scripts/build.sh
-open build/ClaudeUsageNotch.app
-```
-
-Generates an Xcode project via XcodeGen, then builds with `xcodebuild`. `SIGN_IDENTITY` works here too.
-
-**Intel Mac:** change `-target arm64-apple-macosx26.0` to `-target x86_64-apple-macosx26.0` in `scripts/build.sh`.
-
-**Xcode development:**
-
-```bash
-brew install xcodegen
-cd swift-project/ClaudeUsageNotch
-xcodegen generate
-open ClaudeUsageNotch.xcodeproj
-```
-
-## Release
+### Release
 
 From `swift-project/ClaudeUsageNotch`:
 
@@ -125,60 +268,10 @@ Releases are ad-hoc signed, so a downloaded copy has to be opened with right-cli
 `scripts/sign_and_notarize.sh` signs and notarizes a build instead. It needs a Developer ID certificate in
 `DEVELOPER_ID_APP` and a `notarytool` Keychain profile; its header has the setup command.
 
----
+## Project structure
 
-## Tests
-
-**Swift** — an XcodeGen unit-test target, so it runs through `xcodebuild`
-(there is no SPM package):
-
-```bash
-cd swift-project/ClaudeUsageNotch
-xcodegen generate
-xcodebuild test -project ClaudeUsageNotch.xcodeproj -scheme ClaudeUsageNotch -destination 'platform=macOS'
-```
-
-Two things make this work that are easy to undo by accident:
-
-- `AppDelegate.applicationDidFinishLaunching` returns early when
-  `NSClassFromString("XCTestCase") != nil`. The app bundle is its own test host,
-  so a normal launch would start a second notch panel, Keychain reads and
-  network polling inside the test process.
-- The test target sets `INFOPLIST_KEY_NSPrincipalClass: ""`. Xcode's generated
-  Info.plist otherwise defaults it to `NSApplication`, XCTestDriver instantiates
-  a *second* one, and AppKit traps before any test runs.
-
-Because the host is the app bundle, `UserDefaults.standard` inside a test is the
-live app's own preferences. `NotificationService` takes its store by injection
-(`init(defaults:)`) so its tests run against a throwaway suite instead of
-clobbering real high-water marks.
-
-**Hook** — stdlib only, run under bare `python3`, matching how Claude Code
-invokes it:
-
-```bash
-python3 -m unittest discover -s agent-status-hook
-```
-
-**Server** — from `claude-usage-notch-server/`, `bash test-and-lint.sh`
-(pytest + ruff format + ruff check).
-
----
-
-## Requirements
-
-- macOS 26.0+ (arm64; Intel works with target swap above) — `scripts/build.sh`
-  passes `-target arm64-apple-macosx26.0`, and `project.yml` matches it
-- MacBook with a hardware notch
-- Xcode CLI tools (`xcode-select --install`)
-- Full Xcode + `brew install xcodegen` for Mode B only
-
----
-
-## Architecture
-
-Everything is under `swift-project/ClaudeUsageNotch/Sources/`. To trace data, start at
-`Services/UsageCoordinator.swift`, which connects the services to `AppState`.
+Everything in the app is under `swift-project/ClaudeUsageNotch/Sources/`. To follow the data, start at
+`Services/UsageCoordinator.swift`.
 
 | Path | Purpose |
 |------|---------|
@@ -194,311 +287,3 @@ Everything is under `swift-project/ClaudeUsageNotch/Sources/`. To trace data, st
 | `UI/Onboarding/`, `UI/Shared/` | First-launch window; theme and shared shapes |
 
 Outside the app, `agent-status-hook/` is the Claude Code hook and `claude-usage-notch-server/` the sync server.
-
----
-
-## Data flow
-
-```
-ClaudeOAuthCredential (Claude Code login)
-    │
-    ▼
-UsageService (poll loop + backoff)
-    │
-    ├─ snapshotPublisher ──► UsageCoordinator ──► AppState.snapshot
-    │                                         ├──► NotificationService.evaluate(...)
-    │                                         └──► QuotaSyncService.push ──POST──► sync server (when apiBaseURL set)
-    │
-    └─ errorPublisher ────► UsageCoordinator ──► AppState.connection
-                                                       │
-    IncidentMonitor ────────────────────────────────► AppState.incident
-                                                       │
-                                                       ▼
-                                              SwiftUI views (CompactView, ExpandedPanelView, …)
-
-~/.claude/projects/**/*.jsonl
-    │
-    └─ LocalHistoryReader ──► HistorySyncService (timer) ──POST──► sync server   (when apiBaseURL set)
-
-AnalyticsPane (analytics mode only; not part of the poll loop)
-    └─ SyncServer.fetchAnalytics ──GET──► sync server   (pre-aggregated; requires apiBaseURL)
-```
-
-`AppState` is the primary `ObservableObject` for runtime data. `AppSettings` holds persisted preferences separately so settings changes don't re-trigger usage observers.
-
-The analytics chart does not poll — on switching to analytics mode it fetches pre-aggregated analytics from the sync server (see [Sync server](#sync-server-optional)), with a 60-second in-memory cache to avoid re-fetching on hover-away/return.
-
----
-
-## Expanded panel modes
-
-`ExpandedMode` (defined in `AppState.swift`) controls what the expanded panel shows:
-
-| Mode | Content |
-|------|---------|
-| `.usage` | One card per quota window, with its reset countdown |
-| `.analytics` | API value and tokens by model, project and skill, plus quota, session and hourly charts (`AnalyticsPane`, backed by `AnalyticsData`) |
-| `.settings` | Account, notifications, general and sync server settings |
-
-Mode buttons live in `HeaderRow`.
-
----
-
-## How the notch window works
-
-`NotchWindowController` creates a borderless, non-activating `NSPanel` at window level `.popUpMenu` (101 — above the macOS menu bar compositor). The panel anchors at `screen.frame.maxY`. Its height is `safeAreaInsets.top` (the hardware notch height — 32 pt on a 14" M5, but read it per-screen, it varies by model) plus the visible content height.
-
-**Compact width.** The pill is exactly as wide as the physical cutout, in every
-state. `ScreenUtils.notchWidth` is the gap between the menu bar's two auxiliary
-areas (`screen.frame.width - auxiliaryTopLeftArea.width -
-auxiliaryTopRightArea.width`), taken raw — macOS documents those areas as
-abutting the camera housing, so the gap *is* the cutout.
-
-Don't add a minimum width or a fixed inset for the cutout's rounded corners: either one is right on one Mac
-and wrong on the next. A 14" MBP reports a 185 pt gap, with 665 pt left and 662 pt right of a physically
-centred cutout, so about 3 pt is the accuracy limit. Screens with no cutout use `cutoutlessPillWidth` (176 pt).
-
-**Panel vs. pill.** The compact *panel* is wider than the pill: it carries
-`AgentStatusGlow.outset` points of transparent margin on its sides and bottom,
-and the pill sits centred inside it. That margin exists so the agent-status ring
-can be drawn *outside* the black: a stroke centred on the edge would cover the
-outermost points of the cutout. Each stroke is pushed `lineWidth / 2` outward, so its inner edge lands
-flush on the fill and its full weight adds to the silhouette. The margin is
-reserved whether or not the ring is showing, so the window doesn't resize every
-time an agent starts or stops working.
-
-**At the session limit** the pill swaps the `%` readout for a reset countdown —
-in the same label slot, so the silhouette doesn't move.
-`UsageWindow.timeToReset(.compact)` keeps it to three characters (`45m`, `2h`,
-`1d`, floored: `2h` means at least two hours) so it fits the 25 pt slot. The
-roomier `.short` width (`2h 58m` — 33 pt of text at 9 pt bold) would not, and
-widening the panel to fit it sticks the pill out past the black housing.
-
-**What the pill shows depends on which app you're in.** `FrontmostAppService`
-watches `NSWorkspace.frontmostApplication` and publishes whether it's an app a
-Claude Code session runs in — a terminal, an editor with one embedded, or the
-Claude desktop app, matched by bundle-ID prefix so build variants (VS Code
-Insiders, Cursor's per-build ToDesktop identifiers) come along for free.
-
-| Frontmost | Compact panel |
-| --- | --- |
-| a Claude Code host | the full strip: bars, percentages, reset countdown |
-| anything else | the cutout alone — black invisible behind the housing, nothing but the status ring |
-
-The eye button in the expanded header (`isNotchUIHidden`) drops the readout
-the same way, so hiding the notch by hand behaves exactly like being away from
-your terminal — status ring and hover intact. Both inputs meet in
-`AppState.showsCompactContent`, which is also what sizes the compact panel.
-
-Hover expands the full panel from either state; this only governs what the
-*collapsed* pill draws. Two details matter. The service ignores activations of
-this app itself, since the settings pane takes key focus and that isn't the
-user leaving their terminal. And it observes the property by KVO with
-`.initial` rather than listening for `didActivateApplicationNotification`: that
-notification only fires on a change, so a first reading taken during launch —
-while `open` is briefly activating things — would stick until the user next
-switched apps, leaving the pill collapsed with the terminal plainly in front.
-
-**Hover detection** uses a 40 ms `Timer` polling `NSEvent.mouseLocation` — `NSTrackingArea` and global event monitors are unreliable on non-activating panels.
-
-The hit region is asymmetric by state (`NotchWindowController.hoverHitRect`):
-
-| State | Region |
-| --- | --- |
-| compact, notched screen | the cutout itself: top `safeAreaInsets.top` of the panel frame, inset 20 pt per side *from the pill's edges* (i.e. 20 pt + the ring margin from the panel's) |
-| compact, no cutout | full panel frame, inset 20 pt per side and 5 pt off the bottom, both measured from the pill |
-| expanded | panel frame grown 4 pt on all sides |
-
-Compact is tight on purpose: **you expand by covering the notch, not by
-touching the strip.** The strip carrying the bars hangs below the menu bar over
-ordinary window content, so as a hover target it would expand the panel whenever
-the pointer travelled up to a window's title bar. Screens with no cutout have nothing to
-aim at, so they fall back to the strip.
-
-The two regions can't oscillate: collapsing requires leaving the whole expanded
-frame, which is far larger than the cutout band inside it.
-
-Expanded stays forgiving — the pointer is already inside the card and a hairline
-miss along its edge would collapse it mid-interaction.
-
----
-
-## Auth
-
-The app uses Claude Code's own login, so signing in means running `claude` once. It reads the
-token from the `Claude Code-credentials` Keychain item.
-
-Keychain reads go through `/usr/bin/security` (`KeychainReader`). The items allow Apple's
-tools, so this never prompts. Reading them in-process would: a self-signed build has no team
-id, so "Always Allow" only lasts until the next rebuild.
-
-The app never refreshes the token. Once it expires the notch keeps the last numbers and
-reports an auth error until Claude Code next runs and writes a new one. It retries every 15 s meanwhile.
-
----
-
-## State persistence
-
-`AppSettings` persists every preference to `UserDefaults` under `claudeusagenotch.*`, except launch at login, which macOS owns.
-
-`HistorySyncService` persists its `lastSyncedAt` cursor under the same prefix.
-
-`AppState` persists `isNotchUIHidden`. Snapshots are not persisted — the app fetches fresh on launch.
-
----
-
-## Agent status pulse (optional)
-
-A thin animated stroke around the notch perimeter, visible only in the compact,
-unhovered state (`NotchPhase` not expanded), reflecting the most-actionable state
-across your local Claude Code CLI sessions: amber pulse = a session needs your
-input, cyan pulse = a session is working, steady green = a session finished
-within the last 30 s (suppressed while any other session is working or waiting,
-so it can never mask one that needs you). It disappears the instant you hover,
-and stays off entirely when no session is active. Toggle it off in Settings ("Agent status glow") without
-affecting the rest of the app.
-
-This only sees **local** CLI sessions on this Mac — there's no visibility into
-remote/cloud-hosted sessions.
-
-**Drawing.** The stroke wraps the pill from *outside* — see "Panel vs. pill"
-above — so it adds to the silhouette rather than covering the outermost points
-of black. Three looks, one weight (`ringLineWidth`, except the amber's breath):
-
-| State | Look |
-| --- | --- |
-| working | faint cyan ring with a comet running along it: a fifth of the perimeter, solid through the middle, fading at head and tail |
-| needs input | amber ring breathing thicker and thinner (and fading out at the bottom of the breath), its inner edge pinned to the fill |
-| just completed | flat green ring, no animation |
-
-`PerimeterAnimation` runs the comet and the breath in Core Animation, so the window
-server draws them. SwiftUI shapes would rebuild their paths in the app on every display
-frame, which costs a lot of CPU while a session is working.
-
-Two things are less obvious than they look. The comet's fade is built from
-nested segments sharing a midpoint rather than from equal slices with
-per-slice opacity: slices have to overlap or a seam shows, the overlap
-composites to a third alpha, and those bands crawl along the ring as it
-travels. And its length is constant along the whole perimeter — the
-compress-through-the-turns, stretch-on-the-straights look comes free from
-foreshortening, since the same length of path spans far less visual width once
-it wraps a corner. Don't vary the length near corners: the head moves at constant
-speed, so the tail would lurch forward and fall back twice a lap.
-
-**Mechanism.** `agent-status-hook/hook.py` (stdlib-only Python) is invoked by
-Claude Code hooks and read-modify-writes a small JSON file at
-`~/Library/Application Support/ClaudeUsageNotch/agent-status.json`, keyed by
-`session_id`. `AgentStatusService` polls that file (~1.5 s), treats
-`working` and `needsInput` entries older than 3 minutes as idle (a session that never sent `Stop`/`SessionEnd` — e.g. a
-killed terminal — so it can't hold its status forever), and
-aggregates the rest with `needsInput` > `working` > `completed` > `idle` priority
-so a session waiting on you is never hidden behind one that's merely working.
-The app decodes only `idle`, `working` and `needsInput`, so the hook writes a
-finished turn as `idle` with event `Stop` and the app reads that entry as
-`completed` for 30 s. `agent-status-hook/transitions.json` pins each hook
-event to its status and written entry, and both test suites replay it.
-
-**What fires amber.** Two independent paths, because Claude Code has no single
-"waiting on the user" event:
-
-1. `Notification` — classified by the payload's `notification_type`, not by
-   scraping the message text. `permission_prompt`, `worker_permission_prompt`
-   and `agent_needs_input` mean something is blocked on you. `idle_prompt` (the
-   60 s "Claude is waiting for your input" nudge) does not: it fires on a timer
-   regardless of whether anything is pending, so it only ever preserves an
-   existing amber, never creates one.
-2. `Stop` — a turn that just ends on a question ("Want me to also update the
-   README?") produces no `Notification` at all, yet the session is every bit as
-   blocked. The `Stop` handler reads the payload's last assistant message and
-   fires amber when its **closing paragraph contains a `?`**, or when the message
-   carries the literal marker `[NEEDS-ACTION]`.
-
-Only the closing paragraph is tested. A question mark earlier in a long answer is
-usually rhetorical or quoted, and matching it would leave the notch amber after
-nearly every turn. The `[NEEDS-ACTION]` marker is honoured but optional — it
-depends on a global CLAUDE.md instruction that isn't installed on every machine,
-which is exactly why the closing-question heuristic exists.
-
-To enable it, add this to `~/.claude/settings.json` (adjust the path to where
-you cloned this repo):
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
-    "PreToolUse":       [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "python3 /path/to/ClaudeUsageNotch/agent-status-hook/hook.py" }] }]
-  }
-}
-```
-
-If you already have hooks configured for these events, append to the existing
-arrays rather than replacing them.
-
----
-
-## Sync server (optional)
-
-`claude-usage-notch-server/` is a companion Flask + SQLite service, run on a Raspberry Pi. It
-stores `UsageRecord`s parsed from the local JSONL history, so analytics outlive Claude Code's
-~30-day retention, and aggregates them for the charts. Its README covers the API.
-
-The address in the settings pane defaults to `http://localhost:5014`. Point it at your server
-(e.g. `http://raspberrypi.local:5014`), or clear it to turn sync off.
-
-When the server sits behind Cloudflare Access (`https://claude-usage-notch-server.mnalavadi.org`),
-store an Access service token in the login Keychain once per Mac. `SyncServer` sends it
-on every sync request; without both items, requests go out without the headers and Access
-rejects them.
-
-```bash
-security add-generic-password -U -s com.claudeusagenotch.server-access -a client-id -w '<client id>'
-security add-generic-password -U -s com.claudeusagenotch.server-access -a client-secret -w '<client secret>'
-```
-
-- **Producer** — `HistorySyncService` POSTs new records on a timer (`syncIntervalSeconds`,
-  default 10 min), 2,000 per request. A `lastSyncedAt` cursor (in `UserDefaults`) only advances
-  once every batch succeeds, so failed pushes retry next tick; the server dedupes by `request_id`,
-  making retries safe. Each sync looks back 10 minutes past the cursor, because Claude Code can
-  write a line after its timestamp, and skips transcripts not modified since then.
-- **Consumer** — `AnalyticsPane` fetches pre-aggregated analytics from
-  `GET /api/analytics` via `SyncServer.fetchAnalytics` (8 s timeout). There is
-  **no** local fallback: with no `apiBaseURL`, or an unreachable Pi, the chart shows
-  nothing/an error rather than re-parsing local JSONL.
-
-`UsageRecord` is `Encodable` against the server's snake_case schema; local JSONL parsing
-stays manual in `LocalHistoryReader` because the on-disk keys differ from the API's.
-
-Multiple laptops can point at the same server with no extra setup: `request_id` is
-assigned by the Claude API (not generated locally), so each device's local history
-merges into one row per request regardless of which machine sent it.
-
-### Quota snapshots — real history for the % Quota chart
-
-On every successful poll, `QuotaSyncService` POSTs the live utilization of each window to
-`quota_snapshots`. The "% Quota" toggle plots these as a step function: each reading holds until the
-next one. It shows 0 before the first reading and after the window resets.
-
-### API value, not spend
-
-Dollar figures are what the usage would have cost at Anthropic's API list prices. A Claude plan
-charges a flat price, so they measure how much you get from it, not what you pay. The prices live in
-the server's `src/pricing.py`; a model missing from it is named in the panel's footer and counts as $0.
-"Projected" in the weekly header is the percentage at reset if the pace so far holds.
-
-The faint grey line behind each chart is your normal usage: the average for the same hour or weekday
-over the last 28 full days (for All, the average month, without the first and current ones). Usage credits don't have one.
-
----
-
-## Note
-
-Claude's usage endpoints are undocumented and may break on API changes.
-
----
-
-## License
-
-MIT, see `swift-project/ClaudeUsageNotch/LICENSE`.
